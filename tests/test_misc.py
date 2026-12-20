@@ -53,3 +53,11 @@ def test_pixelset_collects_bright_pixels():
         pixelset = PixelSet(PixelSetCache(tmp, "engus"), cropped, 1920, 1080, ARMAMENT_DETECTION_DEFAULT)
     assert pixelset.size() == 2
     assert pixelset.pixelset == {(4, 3), (25, 10)}
+
+
+def test_find_match_accepts_fallback_ocr_origin():
+    from lib.constants import TEXT_ORIGIN_OCR_FALLBACK
+
+    names = ["Dagger", "Recluse's Staff"]
+    result, match = find_match(ARMAMENT_DETECTION_DEFAULT, "engus", TEXT_ORIGIN_OCR_FALLBACK, "Recluse's Staff", names, lambda x: x)
+    assert (result, match) == (PERFECT_MATCH, "Recluse's Staff")

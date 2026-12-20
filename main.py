@@ -10,7 +10,7 @@ from shutil import rmtree, move
 from datetime import datetime
 from PIL import Image, ImageGrab
 from pytesseract import pytesseract
-from cv2 import cvtColor, threshold, bitwise_and, resize, COLOR_BGR2GRAY, THRESH_BINARY_INV, INTER_AREA
+from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStructuringElement, COLOR_BGR2GRAY, THRESH_BINARY_INV, INTER_AREA, MORPH_TOPHAT, MORPH_RECT
 from inspect import getfullargspec
 from typing import Any, Callable
 from functools import lru_cache
@@ -694,7 +694,35 @@ def get_cropped_area(box_identifier: str) -> ndarray | None:
     return gray[top:bottom, left:right]
 
 
-def detect_text(detection_id: str) -> tuple[int, str]:
+def run_ocr(eff_detection_id: str, img_for_ocr: ndarray) -> str:
+    DEBUG_WINDOW.begin_ocr(eff_detection_id, img_for_ocr)
+    tessdata_lang = TESSERACT_LANGUAGES[selected_language]
+    text = pytesseract.image_to_string(img_for_ocr, config=TESSERACT_CONFIG, lang=tessdata_lang, timeout=TESSERACT_TIMEOUT)
+    text = text.strip()
+    DEBUG_WINDOW.end_ocr(eff_detection_id, text)
+    return text
+
+
+def run_ocr_with_fallback(eff_detection_id: str, cropped: ndarray, img_for_ocr: ndarray, is_valid: Callable[[str], bool] | None) -> tuple[str, bool]:
+    """
+    Runs the OCR on the regular image. If the result is not accepted by is_valid, retries with cleaner variants of the same area
+    (see OCR_FALLBACK_TOPHAT_VARIANTS) and returns the first accepted text, or the original text if none is accepted.
+    The second value tells whether a fallback variant produced the returned text.
+    """
+    text = run_ocr(eff_detection_id, img_for_ocr)
+    if is_valid is None or is_valid(text):
+        return text, False
+    for kernel_1080p, level in OCR_FALLBACK_TOPHAT_VARIANTS:
+        kernel = max(3, int(round(kernel_1080p * screen_height_real / 1080))) | 1
+        tophat = morphologyEx(cropped, MORPH_TOPHAT, getStructuringElement(MORPH_RECT, (kernel, kernel)))
+        _, variant = threshold(tophat, level, 255, THRESH_BINARY_INV)
+        variant_text = run_ocr(eff_detection_id, variant)
+        if is_valid(variant_text):
+            return variant_text, True
+    return text, False
+
+
+def detect_text(detection_id: str, is_valid: Callable[[str], bool] | None = None) -> tuple[int, str]:
     global previous_armament_img, previous_armament_name, last_armament_pixel_set, last_replace_armament_pixel_set, previous_replace_armament_img, previous_replace_armament_name, current_menu_state, current_menu_state_lock, pixelset_cache, screen_width_real, screen_height_real, previous_imgs_lock, previous_matches_lock, last_pixelsets_lock, previous_imgs, previous_matches, last_pixelsets, DEBUG_WINDOW
 
     # Get a more specific detection ID if necessary, for example, due to the current menu state.
@@ -733,18 +761,16 @@ def detect_text(detection_id: str) -> tuple[int, str]:
         return (TEXT_ORIGIN_NONE, "")
 
     # Last resource: OCR
-    DEBUG_WINDOW.begin_ocr(eff_detection_id, img_for_ocr)
-    tessdata_lang = TESSERACT_LANGUAGES[selected_language]
-    text = pytesseract.image_to_string(img_for_ocr, config=TESSERACT_CONFIG, lang=tessdata_lang, timeout=TESSERACT_TIMEOUT)
-    text = text.strip()
-    DEBUG_WINDOW.end_ocr(eff_detection_id, text)
+    text, used_fallback = run_ocr_with_fallback(eff_detection_id, cropped, img_for_ocr, is_valid)
+    text_origin = TEXT_ORIGIN_OCR_FALLBACK if used_fallback else TEXT_ORIGIN_OCR
 
     # Save all the relevant data for the next detection.
     with previous_imgs_lock, previous_matches_lock, last_pixelsets_lock:
         previous_imgs[eff_detection_id] = img_for_ocr
-        previous_matches[eff_detection_id] = (TEXT_ORIGIN_OCR, text)
-        last_pixelsets[eff_detection_id] = pixel_set
-    return (TEXT_ORIGIN_OCR, text)
+        previous_matches[eff_detection_id] = (text_origin, text)
+        # Pixel sets are only learned from regular OCR results, so a noisy backdrop cannot overwrite a clean reference.
+        last_pixelsets[eff_detection_id] = None if used_fallback else pixel_set
+    return (text_origin, text)
 
 
 # -------------------------- Classes ---------------------------#
@@ -836,7 +862,14 @@ def detect_armament(detection_id: str) -> None:
     if character_spec is None:
         return
     with selected_language_lock:
-        text_origin, text = detect_text(detection_id)
+        grabbable_specs = get_all_grabbable_specs()
+
+        def is_known_name(text: str) -> bool:
+            # Used to decide whether a result is worth trusting or the OCR should be retried with a cleaner image.
+            result, _ = find_match(detection_id, selected_language, TEXT_ORIGIN_OCR, text, grabbable_specs, lambda spec: spec["name"], exhaustive=False)
+            return result != NO_MATCH
+
+        text_origin, text = detect_text(detection_id, is_known_name)
         match_result, match_spec = find_match(
             detection_id, selected_language, text_origin, text, get_all_grabbable_specs(), lambda grabbable_spec: grabbable_spec["name"]
         )

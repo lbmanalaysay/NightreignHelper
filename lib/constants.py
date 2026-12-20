@@ -4,6 +4,7 @@ VERSION = "2.4.1"
 TEXT_ORIGINS: list[int] = [
     TEXT_ORIGIN_NONE := 0,
     TEXT_ORIGIN_OCR := 1,
+    TEXT_ORIGIN_OCR_FALLBACK := 2,  # OCR result obtained with the cleaner fallback image; never used to learn pixel sets
     TEXT_ORIGIN_PIXELSET := 3,
 ]
 
@@ -130,6 +131,10 @@ OCR_THRESHOLDS = {
     MENU_DETECTION: 170,
     CHARACTER_DETECTION: 140,
 }
+
+# Extra OCR preprocessing attempts, used only when the normal one does not produce a known name. Each entry is (kernel size at 1080p, threshold).
+# A white top-hat removes large bright areas (e.g. scenery behind the semi-transparent item panels of looted items) and keeps the thin text strokes.
+OCR_FALLBACK_TOPHAT_VARIANTS = [(7, 40), (7, 60), (15, 60)]
 
 TESSERACT_CONFIG = f"--oem 3 --psm 7 -c language_model_penalty_non_freq_dict_word=1 -c language_model_penalty_non_dict_word=1 -c tessedit_do_invert=0"
 TESSERACT_TIMEOUT = 2  # seconds

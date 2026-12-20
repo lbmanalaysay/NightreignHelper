@@ -127,7 +127,7 @@ def find_match(
             item_text: str = get_text(item)
             if text == item_text:
                 return (PERFECT_MATCH, item)
-    if text_origin == TEXT_ORIGIN_OCR:
+    if text_origin == TEXT_ORIGIN_OCR or text_origin == TEXT_ORIGIN_OCR_FALLBACK:
         best_match: Any = None
         best_match_similarity: float = 0.0
         for item in search_space:

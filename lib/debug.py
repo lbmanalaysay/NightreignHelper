@@ -76,6 +76,8 @@ class DebugWindow:
             text_origin_text = "NONE"
         elif text_origin == TEXT_ORIGIN_OCR:
             text_origin_text = "OCR"
+        elif text_origin == TEXT_ORIGIN_OCR_FALLBACK:
+            text_origin_text = "OCR_FALLBACK"
         elif text_origin == TEXT_ORIGIN_PIXELSET:
             text_origin_text = "PIXELSET"
         match_result_text = ""
