@@ -35,7 +35,7 @@ The mod also provides an **Advanced Mode** that in addition to the simple recomm
 
 ## How to use
 
-The mod does not require any installation. Simply download the latest version of the `NightreignArmamentHelper.exe` file from the [Releases](https://github.com/AfonsoG6/NightreignArmamentHelper/releases) page and execute it while Elden Ring: Nightreign is running.
+The mod does not require any installation. Simply download the latest version of the `NightreignArmamentHelper.exe` file from the [Releases](https://github.com/nextfinish/NightreignArmamentHelper/releases) page and execute it while Elden Ring: Nightreign is running.
 
 The mod will immediately start working, attempting to detect the character being chosen and the armament being viewed.
 
@@ -99,6 +99,19 @@ Extensions are Python files placed in the `extensions` folder. The mod automatic
 
 The necessary documentation to implement an extension can be found [here](./EXTENSIONS.md). Please read it carefully before attempting to create your own extension.
 
+## About this fork
+
+This project is a fork of [AfonsoG6/NightreignArmamentHelper](https://github.com/AfonsoG6/NightreignArmamentHelper), created by **AfonsoG6** and released under the MIT License. All credit for the original mod, its detection method and its data belongs to the original author.
+
+Changes made in this fork:
+
+- Faster detection: the screen is converted to grayscale once and shared between the detection threads, button templates are cached, and pixel-set learning is vectorized.
+- Items on the ground and other semi-transparent item panels are read more reliably: when the first OCR result is not a known weapon name, it is retried with cleaner variants of the image.
+- Fixed the Dormant Power and Shop screens no longer being recognized after the mod had learned them once (pixel sets were saved under the wrong name; older saved files are still understood).
+- Debug Mode can be turned on and off from the control window, and writes a log file to the `debug` folder in the program data folder (`%LOCALAPPDATA%\Nightreign Armament Helper\debug`).
+- The language data is downloaded only when missing, so the mod also starts without an internet connection.
+- Added unit tests (`tests` folder) and fixed a few small bugs.
+
 ## Optional: Manual Compilation
 
 If you want to compile the program yourself, you will need to have Python 3.10 or later installed.
@@ -137,9 +150,14 @@ The ideas of using Tesseract-OCR to safely get information from the game and a s
 
 Check out his mod **Nightreign Auto-Timer** on [Nexus Mods](https://www.nexusmods.com/eldenringnightreign/mods/139) or on [GitHub](https://github.com/lud-berthe/nightreign-auto-timer) if you haven't already.
 
-## Support my work
+### Related projects
 
-If you like this project and want to support its development, you can buy me a coffee through [Ko-fi](https://ko-fi.com/afonsog6). Thank you!
+- [Nightreign Overlay](https://github.com/shahf215/Nightreign-Overlay) by **shahf215** is a seed finder and map overlay for Nightreign. It is a separate project with its own license ("personal, non-commercial use"), so none of its code is included here; it is listed as a recommended companion tool and as the inspiration for a possible future map overlay.
+- [thefifthmatt's Nightreign pattern sheet](https://thefifthmatt.github.io/nightreign/) is the source of the map seed information used by that overlay.
+
+## Support the original author
+
+If you like this project, consider supporting its original author, AfonsoG6, through [Ko-fi](https://ko-fi.com/afonsog6). Thank you!
 
 <p align="center">
     <a href="https://ko-fi.com/afonsog6"><img src="https://cdn.ko-fi.com/cdn/kofi3.png" alt="Buy Me a Coffee at ko-fi.com" width="300" /></a>

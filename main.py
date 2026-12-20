@@ -70,6 +70,7 @@ character_detection_button: Button
 advanced_mode_enabled: bool = False
 advanced_mode_enabled_lock: Lock = Lock()
 advanced_mode_button: Button
+debug_mode_button: Button
 
 current_menu_state: str = MENU_STATE_DEFAULT
 current_menu_state_lock: Lock = Lock()
@@ -145,6 +146,7 @@ def save_configs() -> None:
             "character_detection_enabled": character_detection_enabled,
             "advanced_mode_enabled": advanced_mode_enabled,
             "language": selected_language,
+            "debug_enabled": DEBUG,
         }
     makedirs(PROGRAM_DATA_PATH, exist_ok=True)
     with open(CONFIG_PATH, "w") as config_file:
@@ -152,7 +154,7 @@ def save_configs() -> None:
 
 
 def load_configs() -> None:
-    global enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
+    global DEBUG, enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
     try:
         with open(CONFIG_PATH, "r") as config_file:
             config_data = json.load(config_file)
@@ -160,6 +162,7 @@ def load_configs() -> None:
                 character_detection_enabled = config_data.get("character_detection_enabled", True)
                 advanced_mode_enabled = config_data.get("advanced_mode_enabled", False)
                 selected_language = config_data.get("language", DEFAULT_LANGUAGE)
+                DEBUG = DEBUG or bool(config_data.get("debug_enabled", False))
                 data_version = config_data.get("version", "0.0.0")
                 if version_is_older(data_version, "2.0.1"):
                     rmtree(PIXEL_SETS_PATH, ignore_errors=True)
@@ -458,6 +461,21 @@ def toggle_advanced_mode() -> None:
     save_configs()
 
 
+def toggle_debug_mode() -> None:
+    global DEBUG, debug_mode_button
+    DEBUG = not DEBUG
+    if DEBUG:
+        makedirs(DEBUG_PATH, exist_ok=True)
+    DEBUG_WINDOW.set_enabled(DEBUG)
+    pixelset_cache.debug = DEBUG
+    debug_mode_button.config(
+        text=f"{'Disable' if DEBUG else 'Enable'} Debug Mode",
+        bg=BUTTON_ENABLED_COLOR if DEBUG else BUTTON_DISABLED_COLOR,
+        activebackground=BUTTON_ENABLED_ACTIVE_COLOR if DEBUG else BUTTON_DISABLED_ACTIVE_COLOR,
+    )
+    save_configs()
+
+
 def toggle_enabled() -> None:
     global enabled, enable_disable_button, character_detection_thread, menu_detection_thread, armament_detection_thread, replace_armament_detection_thread, root
     with enabled_lock:
@@ -500,10 +518,10 @@ def toggle_enabled() -> None:
 
 
 def create_control_window() -> Toplevel:
-    global enable_disable_button, character_detection_button, advanced_mode_button, screen_height_ui, screen_width_ui, control_window
+    global enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, screen_height_ui, screen_width_ui, control_window
     global language_var, language_dropdown, selected_language
     SIZE_X = 330
-    SIZE_Y = 190
+    SIZE_Y = 230
     if len(loaded_extensions) > 0:
         SIZE_Y += 40
     control_window = Toplevel()
@@ -562,6 +580,16 @@ def create_control_window() -> Toplevel:
         **button_style,
     )
     advanced_mode_button.pack(side=TOP, fill="x", expand=True, pady=2)
+
+    debug_mode_button = Button(
+        bottom_button_frame,
+        text=f"{'Disable' if DEBUG else 'Enable'} Debug Mode",
+        command=toggle_debug_mode,
+        bg=BUTTON_ENABLED_COLOR if DEBUG else BUTTON_DISABLED_COLOR,
+        activebackground=BUTTON_ENABLED_ACTIVE_COLOR if DEBUG else BUTTON_DISABLED_ACTIVE_COLOR,
+        **button_style,
+    )
+    debug_mode_button.pack(side=TOP, fill="x", expand=True, pady=2)
 
     language_frame = Frame(control_window)
     language_frame.pack(side=TOP, fill="x", expand=False, padx=5, pady=4)
@@ -804,6 +832,8 @@ class DetectionThread(Thread):
 
 
 def convert_menu_title_to_state(title: str) -> str:
+    if title in MENU_STATES:
+        return title
     if title in SHOP_LANGUAGES.values():
         return MENU_STATE_SHOP
     elif title in DORMANT_POWER_LANGUAGES.values():
@@ -826,15 +856,19 @@ def detect_menu(detection_id: str) -> None:
         text_origin, text = detect_text(MENU_DETECTION)
         dormant_power_title = DORMANT_POWER_LANGUAGES[selected_language]
         shop_title = SHOP_LANGUAGES[selected_language]
-        match_result, match = find_match(detection_id, selected_language, text_origin, text, [dormant_power_title, shop_title], lambda x: x)
-        match = convert_menu_title_to_state(match) if match_result != NO_MATCH else MENU_STATE_DEFAULT
+        if text_origin == TEXT_ORIGIN_PIXELSET:
+            # Older versions saved these pixel sets under the state name instead of the menu title, so translate them.
+            text = {MENU_STATE_DORMANT_POWER: dormant_power_title, MENU_STATE_SHOP: shop_title}.get(text, text)
+        match_result, matched_title = find_match(detection_id, selected_language, text_origin, text, [dormant_power_title, shop_title], lambda x: x)
+        match = convert_menu_title_to_state(matched_title) if match_result != NO_MATCH else MENU_STATE_DEFAULT
     with current_menu_state_lock:
         if match == current_menu_state:
             return
         DEBUG_WINDOW.found_match(detection_id, text_origin, text, match_result, match)
         current_menu_state = match
         if match != MENU_STATE_DEFAULT:  # Do not learn pixelset for the default menu state (which represents the absence of a menu)
-            learn_pixelset(detection_id, text_origin, match_result, match, lambda x: x)
+            # The pixel set must be saved under the menu title (not the state name), because that is what the matching compares against.
+            learn_pixelset(detection_id, text_origin, match_result, matched_title, lambda x: x)
 
 
 def detect_character(detection_id: str) -> None:
