@@ -8,11 +8,13 @@ from time import time, sleep
 from os import path, makedirs
 from shutil import rmtree, move
 from datetime import datetime
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 from pytesseract import pytesseract
 from cv2 import cvtColor, threshold, bitwise_and, resize, COLOR_BGR2GRAY, THRESH_BINARY_INV, INTER_AREA
 from inspect import getfullargspec
-from os import getenv
+from typing import Any, Callable
+from functools import lru_cache
+from os import getenv, listdir
 import json
 import sys
 
@@ -117,6 +119,7 @@ current_character_var: StringVar
 current_character_dropdown: OptionMenu | None = None
 
 last_screengrab: Image.Image | None = None
+last_screengrab_gray: ndarray | None = None
 last_screengrab_time: float = 0.0
 screengrab_lock: Lock = Lock()
 pixelset_cache: PixelSetCache
@@ -253,16 +256,17 @@ def create_character_dropdown() -> None:
 
 def on_language_selected(e) -> None:
     global selected_language, language_var
+    selected = language_var.get()
+    if selected not in LANGUAGES or selected == selected_language:
+        return
+    # Download the language data before taking the lock, so the detection threads are not blocked by the network.
+    download_tessdata(selected, TESSDATA_PATH)
     with selected_language_lock:
-        selected = language_var.get()
-        if selected not in LANGUAGES or selected == selected_language:
-            return
         selected_language = selected
         load_all_character_specs(RESOURCES_PATH, selected_language)
         load_all_grabbable_specs(RESOURCES_PATH, selected_language)
         create_character_dropdown()
         pixelset_cache.change_language(selected_language)
-        download_tessdata(selected_language, TESSDATA_PATH)
         save_configs()
 
 
@@ -599,48 +603,56 @@ def create_control_window() -> Toplevel:
     return control_window
 
 
+@lru_cache(maxsize=128)
+def get_resized_button_image(image_path: str, width: int, height: int) -> ndarray:
+    # Button templates and masks are static, so each resized version is computed once per resolution.
+    # The returned arrays are shared, so callers must not modify them in place.
+    return resize(array(IMAGE_CACHE.get_image(image_path)), (width, height), interpolation=INTER_AREA)
+
+
 # Separate check_confirm_button into two functions to improve readability and maintainability.
-def find_button(img: Image.Image) -> bool:
-    resolution = f"{img.width}x{img.height}"
-    img_np = array(img)
-    gray = cvtColor(img_np, COLOR_BGR2GRAY)
+def find_button(gray: ndarray) -> bool:
+    screen_height, screen_width = gray.shape[:2]
 
     for button_type in BUTTON_TYPES:
         for geometry_type in BUTTON_GEOMETRY_TYPES:
-            top, bottom, left, right = get_button_coordinates(img.width, img.height, geometry_type)
+            top, bottom, left, right = get_button_coordinates(screen_width, screen_height, geometry_type)
             comp_img_np = gray[top:bottom, left:right]
-            dimensions = (comp_img_np.shape[1], comp_img_np.shape[0])
+            width, height = comp_img_np.shape[1], comp_img_np.shape[0]
             mask_path = path.join(RESOURCES_PATH, "buttons", f"{geometry_type}_mask.png")
-            mask_np = array(IMAGE_CACHE.get_image(mask_path))
-            mask_np = resize(mask_np, dimensions, interpolation=INTER_AREA)
+            mask_np = get_resized_button_image(mask_path, width, height)
+            comp_img_np = bitwise_and(comp_img_np, mask_np)
 
             for controller_type in CONTROLLER_TYPES_BY_BUTTON_GEOMETRY[geometry_type]:
                 ref_img_path = path.join(RESOURCES_PATH, "buttons", f"{button_type}_{controller_type}.png")
-                ref_img_np = array(IMAGE_CACHE.get_image(ref_img_path))
-                ref_img_np = resize(ref_img_np, dimensions, interpolation=INTER_AREA)
-
-                comp_img_np = bitwise_and(comp_img_np, mask_np)
-                ref_img_np = bitwise_and(ref_img_np, mask_np)
+                ref_img_np = bitwise_and(get_resized_button_image(ref_img_path, width, height), mask_np)
 
                 found: bool = not are_images_different(ref_img_np, comp_img_np, 15)
                 if found:
-                    DEBUG_WINDOW.found_button(button_type, geometry_type, img.width, img.height)
+                    DEBUG_WINDOW.found_button(button_type, geometry_type, screen_width, screen_height)
                     return True
     return False
 
 
-def get_screen_grab() -> Image.Image:
-    global last_screengrab, last_screengrab_time, screengrab_lock, screen_width_real, screen_height_real
+def get_screen_grab_gray() -> ndarray:
+    """
+    Returns the latest screen grab as a grayscale array. The grab is refreshed at most once per
+    MINIMUM_TIME_BETWEEN_SCREENGRABS, and the (expensive) grayscale conversion is shared between all detection threads.
+    """
+    global last_screengrab, last_screengrab_gray, last_screengrab_time, screengrab_lock, screen_width_real, screen_height_real
     with screengrab_lock:
         current_time = time()
         if current_time - last_screengrab_time >= MINIMUM_TIME_BETWEEN_SCREENGRABS or last_screengrab is None:
             last_screengrab = ImageGrab.grab()
+            last_screengrab_gray = None
             last_screengrab_time = current_time
             if last_screengrab.width != screen_width_real or last_screengrab.height != screen_height_real:
                 # Update the real screen dimensions if they have changed
                 screen_width_real = last_screengrab.width
                 screen_height_real = last_screengrab.height
-        return last_screengrab
+        if last_screengrab_gray is None:
+            last_screengrab_gray = cvtColor(array(last_screengrab), COLOR_BGR2GRAY)
+        return last_screengrab_gray
 
 
 def get_eff_detection_id(detection_id: str) -> str | None:
@@ -664,9 +676,9 @@ def get_eff_detection_id(detection_id: str) -> str | None:
 
 def get_cropped_area(box_identifier: str) -> ndarray | None:
     global button_detection_required
-    img = get_screen_grab()
+    gray = get_screen_grab_gray()
     try:
-        button_detected: bool = find_button(img)
+        button_detected: bool = find_button(gray)
         if button_detection_required and not button_detected:
             return None
         elif not button_detection_required and button_detected:
@@ -677,10 +689,7 @@ def get_cropped_area(box_identifier: str) -> ndarray | None:
         log_error(e, fatal=False)
         # Ignore error and continue as normal
 
-    img_np = array(img)
-    gray = cvtColor(img_np, COLOR_BGR2GRAY)
-
-    width, height = img.size
+    height, width = gray.shape[:2]
     top, bottom, left, right = get_detection_box_coordinates(box_identifier, width, height)
     return gray[top:bottom, left:right]
 

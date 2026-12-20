@@ -119,6 +119,13 @@ pyinstaller --onefile --noconsole --icon=images/icon.ico --add-data "resources;r
 
 Upon successful completion, you will find the executable in the `dist` folder.
 
+## Optional: Running Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.

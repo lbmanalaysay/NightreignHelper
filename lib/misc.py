@@ -1,8 +1,8 @@
 from imagehash import average_hash, ImageHash
 from textdistance import jaccard
-from numpy import ndarray, where, array
+from numpy import ndarray, where, array, nonzero
 from PIL import Image
-from os import path, makedirs, listdir
+from os import path, makedirs, listdir, replace as os_replace
 from cv2 import threshold, matchTemplate, resize, THRESH_BINARY, TM_CCOEFF_NORMED, INTER_AREA
 from lib.characters import get_all_character_names
 from lib.constants import *
@@ -10,11 +10,12 @@ from lib.armaments import *
 from re import sub
 from typing import Iterable, Any, Callable
 from math import ceil
+from functools import lru_cache
 import importlib.util
 from inspect import getfullargspec
+import json
 import sys
 import requests
-from lib.constants import *
 
 
 def check_ext_config_format(ext_config) -> bool:
@@ -86,12 +87,19 @@ def load_extensions(extensions_path: str, extensible_function_specs: dict[str, A
     return (ext_config["mode"], loaded_extensions)
 
 
-def text_matches(rough_text: str, target_text: str, detection_id: str, language: str) -> tuple[int, float]:
-    threshold: float = TEXT_SIMILARITY_THRESHOLDS[detection_id]
+@lru_cache(maxsize=4096)
+def _clean_target_text(target_text: str, language: str) -> str:
+    # Targets come from a fixed list of names, so the cleaned form is cached instead of recomputed on every OCR result.
     clean_target_text: str = target_text.strip().upper()
     if language == "engus":  # Optimizations for the default language (English)
         clean_target_text = clean_target_text.replace("É", "E").replace("é", "E")
         clean_target_text = sub(r"[^a-zA-Z\s\'\-\.]", "", clean_target_text)  # Will mainly remove: []0-9
+    return clean_target_text
+
+
+def text_matches(rough_text: str, target_text: str, detection_id: str, language: str) -> tuple[int, float]:
+    threshold: float = TEXT_SIMILARITY_THRESHOLDS[detection_id]
+    clean_target_text: str = _clean_target_text(target_text, language)
 
     clean_rough_text: str = rough_text.strip().upper()
     if language == "engus":  # Optimizations for the default language (English)
@@ -286,24 +294,22 @@ class PixelSet:
         self.fp_rate: float = PIXELSET_FP_RATES[detection_id]
         self.pixelset_threshold: int = PIXELSET_THRESHOLDS[detection_id]
         threshold_reduction: int = PIXELSET_THRESHOLD_REDUCTIONS[detection_id]
-        self.pixelset: set = set()
         _, self.image = threshold(cropped, self.pixelset_threshold - threshold_reduction, 255, THRESH_BINARY)
         self.height, self.width = cropped.shape[:2]
-        for y in range(self.height):
-            for x in range(self.width):
-                if self.image[y, x] == 255:
-                    self.pixelset.add((x, y))
+        self.pixelset: set = self._bright_pixels(self.image)
+
+    @staticmethod
+    def _bright_pixels(image: ndarray) -> set[tuple[int, int]]:
+        # Vectorized replacement for a per-pixel Python loop: collect the (x, y) of every white pixel.
+        ys, xs = nonzero(image == 255)
+        return set(zip(xs.tolist(), ys.tolist()))
 
     def size(self) -> int:
         return len(self.pixelset)
 
     def write(self, identifier: str) -> None:
         _, ref_image = threshold(self.cropped, self.pixelset_threshold, 255, THRESH_BINARY)
-        ref_pixelset: set = set()
-        for y in range(self.height):
-            for x in range(self.width):
-                if ref_image[y, x] == 255:
-                    ref_pixelset.add((x, y))
+        ref_pixelset: set = self._bright_pixels(ref_image)
         if len(ref_pixelset) < 10:
             return  # Require at least 10 pixels to write
         self.cache.save_pixelset(self.resolution, self.detection_id, identifier, ref_pixelset)
@@ -348,13 +354,11 @@ def version_is_older(version: str, target_version: str) -> bool:
     numbers = list(map(int, version.split(".")))
     target_numbers = list(map(int, target_version.split(".")))
 
-    for num, t_num in zip(numbers, target_numbers):
-        if num < t_num:
-            return True
-        elif num > t_num:
-            return False
-    # Identical versions
-    return False
+    # Pad the shorter version with zeros so "2.4" and "2.4.1" compare correctly.
+    length = max(len(numbers), len(target_numbers))
+    numbers += [0] * (length - len(numbers))
+    target_numbers += [0] * (length - len(target_numbers))
+    return numbers < target_numbers
 
 
 def get_button_coordinates(width: int, height: int, control_type: str) -> tuple[int, int, int, int]:
@@ -471,11 +475,17 @@ def download_tessdata(language: str, languages_path: str) -> bool:
     tessdata_lang = TESSERACT_LANGUAGES[language]
     url = TESSDATA_DOWNLOAD_BASE_URL.format(language=tessdata_lang)
     tgt_path = path.join(languages_path, f"{tessdata_lang}.traineddata")
+    # Skip the download if the language data is already on disk (also keeps the app usable offline).
+    if path.isfile(tgt_path) and path.getsize(tgt_path) > 0:
+        return True
     try:
         response = requests.get(url, timeout=10)
         response.raise_for_status()
-        with open(tgt_path, "wb") as file:
+        # Write to a temporary file first so an interrupted download cannot leave a corrupt traineddata behind.
+        tmp_path = tgt_path + ".part"
+        with open(tmp_path, "wb") as file:
             file.write(response.content)
+        os_replace(tmp_path, tgt_path)
         return True
     except Exception as e:
         print(f"Failed to download tessdata for language '{language}': {e}")
