@@ -15,3 +15,5 @@ temp/
 # Tesseract-OCR
 Tesseract-OCR/*
 !Tesseract-OCR/tessdata
+
+.patch
