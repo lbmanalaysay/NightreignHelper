@@ -24,6 +24,7 @@ from lib.constants import *
 from lib.characters import *
 from lib.default_extension import *
 from lib.misc import *
+import lib.detailed_scaling as detailed_scaling
 
 # ------------------------ Constants ---------------------------#
 
@@ -71,6 +72,10 @@ advanced_mode_enabled: bool = False
 advanced_mode_enabled_lock: Lock = Lock()
 advanced_mode_button: Button
 debug_mode_button: Button
+detailed_scaling_button: Button
+detailed_scaling_enabled: bool = False
+control_character_frame: Frame | None = None
+control_character_menu: OptionMenu | None = None
 
 current_menu_state: str = MENU_STATE_DEFAULT
 current_menu_state_lock: Lock = Lock()
@@ -139,7 +144,7 @@ language_dropdown: OptionMenu
 
 
 def save_configs() -> None:
-    global enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
+    global detailed_scaling_enabled, enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
     with character_detection_enabled_lock, advanced_mode_enabled_lock:
         config_data = {
             "version": VERSION,
@@ -147,6 +152,7 @@ def save_configs() -> None:
             "advanced_mode_enabled": advanced_mode_enabled,
             "language": selected_language,
             "debug_enabled": DEBUG,
+            "detailed_scaling_enabled": detailed_scaling_enabled,
         }
     makedirs(PROGRAM_DATA_PATH, exist_ok=True)
     with open(CONFIG_PATH, "w") as config_file:
@@ -154,7 +160,7 @@ def save_configs() -> None:
 
 
 def load_configs() -> None:
-    global DEBUG, enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
+    global DEBUG, detailed_scaling_enabled, enabled, character_detection_enabled, advanced_mode_enabled, CONFIG_PATH, character_detection_enabled_lock, advanced_mode_enabled_lock, selected_language
     try:
         with open(CONFIG_PATH, "r") as config_file:
             config_data = json.load(config_file)
@@ -162,6 +168,7 @@ def load_configs() -> None:
                 character_detection_enabled = config_data.get("character_detection_enabled", True)
                 advanced_mode_enabled = config_data.get("advanced_mode_enabled", False)
                 selected_language = config_data.get("language", DEFAULT_LANGUAGE)
+                detailed_scaling_enabled = bool(config_data.get("detailed_scaling_enabled", False))
                 DEBUG = DEBUG or bool(config_data.get("debug_enabled", False))
                 data_version = config_data.get("version", "0.0.0")
                 if version_is_older(data_version, "2.0.1"):
@@ -254,6 +261,7 @@ def create_character_dropdown() -> None:
     relx, rely = get_ui_element_coordinates_rel("character_dropdown", screen_width_ui, screen_height_ui)
     current_character_dropdown.place(relx=relx, rely=rely, anchor="ne")
 
+    create_control_character_menu()
     root.update_idletasks()
 
 
@@ -293,6 +301,8 @@ def get_current_character_spec() -> dict | None:
 
 def call_get_basic_label_icons(character_spec: dict, grabbable_spec: dict) -> list[str]:
     global loaded_extensions, extension_load_mode
+    if detailed_scaling_enabled:
+        return detailed_scaling.get_basic_label_icons(character_spec, grabbable_spec)
     icons: list[str] = []
     if extension_load_mode == LOAD_MODE_AFTER:
         icons.extend(get_basic_label_icons(character_spec, grabbable_spec))
@@ -312,6 +322,8 @@ def call_get_basic_label_icons(character_spec: dict, grabbable_spec: dict) -> li
 
 def call_get_advanced_label_text(character_spec: dict, grabbable_spec: dict) -> str:
     global loaded_extensions, extension_load_mode
+    if detailed_scaling_enabled:
+        return detailed_scaling.get_advanced_label_text(character_spec, grabbable_spec)
     text = ""
     if extension_load_mode == LOAD_MODE_AFTER:
         text += get_advanced_label_text(character_spec, grabbable_spec)
@@ -461,6 +473,29 @@ def toggle_advanced_mode() -> None:
     save_configs()
 
 
+def toggle_detailed_scaling() -> None:
+    global detailed_scaling_enabled, detailed_scaling_button
+    detailed_scaling_enabled = not detailed_scaling_enabled
+    detailed_scaling_button.config(
+        text=f"{'Disable' if detailed_scaling_enabled else 'Enable'} Detailed Scaling",
+        bg=BUTTON_ENABLED_COLOR if detailed_scaling_enabled else BUTTON_DISABLED_COLOR,
+        activebackground=BUTTON_ENABLED_ACTIVE_COLOR if detailed_scaling_enabled else BUTTON_DISABLED_ACTIVE_COLOR,
+    )
+    save_configs()
+
+
+def create_control_character_menu() -> None:
+    """(Re)creates the character selector of the control window, which shares its value with the dropdown of the overlay."""
+    global control_character_menu
+    if control_character_frame is None:
+        return
+    if control_character_menu is not None:
+        control_character_menu.destroy()
+    control_character_menu = OptionMenu(control_character_frame, current_character_var, NO_CHARACTER, *get_all_character_names(), command=on_character_selected)
+    control_character_menu.config(bg="lightgray", fg="black", font=("Arial", 10, "bold"), bd=0, highlightthickness=0)
+    control_character_menu.pack(side=LEFT, fill="x", expand=True, padx=(10, 0))
+
+
 def toggle_debug_mode() -> None:
     global DEBUG, debug_mode_button
     DEBUG = not DEBUG
@@ -518,10 +553,10 @@ def toggle_enabled() -> None:
 
 
 def create_control_window() -> Toplevel:
-    global enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, screen_height_ui, screen_width_ui, control_window
+    global control_character_frame, detailed_scaling_button, enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, screen_height_ui, screen_width_ui, control_window
     global language_var, language_dropdown, selected_language
     SIZE_X = 330
-    SIZE_Y = 230
+    SIZE_Y = 310
     if len(loaded_extensions) > 0:
         SIZE_Y += 40
     control_window = Toplevel()
@@ -590,6 +625,21 @@ def create_control_window() -> Toplevel:
         **button_style,
     )
     debug_mode_button.pack(side=TOP, fill="x", expand=True, pady=2)
+
+    detailed_scaling_button = Button(
+        bottom_button_frame,
+        text=f"{'Disable' if detailed_scaling_enabled else 'Enable'} Detailed Scaling",
+        command=toggle_detailed_scaling,
+        bg=BUTTON_ENABLED_COLOR if detailed_scaling_enabled else BUTTON_DISABLED_COLOR,
+        activebackground=BUTTON_ENABLED_ACTIVE_COLOR if detailed_scaling_enabled else BUTTON_DISABLED_ACTIVE_COLOR,
+        **button_style,
+    )
+    detailed_scaling_button.pack(side=TOP, fill="x", expand=True, pady=2)
+
+    control_character_frame = Frame(control_window)
+    control_character_frame.pack(side=TOP, fill="x", expand=False, padx=5, pady=4)
+    Label(control_character_frame, text="Character:", font=("Arial", 10, "bold")).pack(side=LEFT, padx=(10, 10))
+    create_control_character_menu()
 
     language_frame = Frame(control_window)
     language_frame.pack(side=TOP, fill="x", expand=False, padx=5, pady=4)

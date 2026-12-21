@@ -35,7 +35,7 @@ The mod also provides an **Advanced Mode** that in addition to the simple recomm
 
 ## How to use
 
-The mod does not require any installation. Simply download the latest version of the `NightreignArmamentHelper.exe` file from the [Releases](https://github.com/nextfinish/NightreignArmamentHelper/releases) page and execute it while Elden Ring: Nightreign is running.
+The mod does not require any installation. Simply download the latest version of the `NightreignArmamentHelper.exe` file from the [Releases](https://github.com/nextfinish/NightreignHelper/releases) page and execute it while Elden Ring: Nightreign is running.
 
 The mod will immediately start working, attempting to detect the character being chosen and the armament being viewed.
 
@@ -108,6 +108,8 @@ Changes made in this fork:
 - Faster detection: the screen is converted to grayscale once and shared between the detection threads, button templates are cached, and pixel-set learning is vectorized.
 - Items on the ground and other semi-transparent item panels are read more reliably: when the first OCR result is not a known weapon name, it is retried with cleaner variants of the image.
 - Fixed the Dormant Power and Shop screens no longer being recognized after the mod had learned them once (pixel sets were saved under the wrong name; older saved files are still understood).
+- **Detailed Scaling** can be turned on with a button in the control window: icons for each scaling attribute of an armament, and a line showing the character's favored attributes (based on the "detailed scaling" extension by SKCrawford).
+- A **Character** selector in the control window, for when the character cannot be detected (for example after alt-tabbing).
 - Debug Mode can be turned on and off from the control window, and writes a log file to the `debug` folder in the program data folder (`%LOCALAPPDATA%\Nightreign Armament Helper\debug`).
 - The language data is downloaded only when missing, so the mod also starts without an internet connection.
 - Added unit tests (`tests` folder) and fixed a few small bugs.

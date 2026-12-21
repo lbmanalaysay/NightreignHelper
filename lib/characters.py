@@ -18,6 +18,7 @@ def load_all_character_specs(resources_path: str, language: str = DEFAULT_LANGUA
                     {
                         "id": character["id"],
                         "name": character["name"][language],
+                        "name_en": character["name"][DEFAULT_LANGUAGE],
                         "armament_types": character["armament_types"],
                         "STR": character["STR"],
                         "DEX": character["DEX"],
