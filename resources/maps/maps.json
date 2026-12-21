@@ -1,0 +1,12 @@
+{
+  "_comment": "SAMPLE DATA ONLY. These maps and points are placeholders to test the viewer, not real Nightreign seed data.",
+  "maps": [{"id": "sample", "name": "Sample map", "size": [2000, 2000]}],
+  "seeds": [
+    {"id": "000", "map": "sample", "pois": [
+      {"x": 1000, "y": 1000, "category": "spawn", "label": "Sample spawn"},
+      {"x": 600, "y": 700, "category": "church", "label": "Sample church"},
+      {"x": 1500, "y": 500, "category": "boss", "label": "Sample boss"},
+      {"x": 1300, "y": 1600, "category": "camp", "label": "Sample camp"}
+    ]}
+  ]
+}

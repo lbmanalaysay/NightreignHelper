@@ -110,6 +110,7 @@ Changes made in this fork:
 - Fixed the Dormant Power and Shop screens no longer being recognized after the mod had learned them once (pixel sets were saved under the wrong name; older saved files are still understood).
 - **Detailed Scaling** can be turned on with a button in the control window: icons for each scaling attribute of an armament, and a line showing the character's favored attributes (based on the "detailed scaling" extension by SKCrawford).
 - A **Character** selector in the control window, for when the character cannot be detected (for example after alt-tabbing).
+- **Map overlay (draft):** an *Open Map (draft)* button opens a zoomable, pannable map window (mouse wheel to zoom, drag to move, double click to fit, opacity slider). It currently ships with sample data only; see `lib/map_view.py` for the data format in `resources/maps/maps.json`.
 - Debug Mode can be turned on and off from the control window, and writes a log file to the `debug` folder in the program data folder (`%LOCALAPPDATA%\Nightreign Armament Helper\debug`).
 - The language data is downloaded only when missing, so the mod also starts without an internet connection.
 - Added unit tests (`tests` folder) and fixed a few small bugs.

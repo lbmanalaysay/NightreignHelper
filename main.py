@@ -73,6 +73,7 @@ advanced_mode_enabled_lock: Lock = Lock()
 advanced_mode_button: Button
 debug_mode_button: Button
 detailed_scaling_button: Button
+map_overlay = None
 detailed_scaling_enabled: bool = False
 control_character_frame: Frame | None = None
 control_character_menu: OptionMenu | None = None
@@ -484,6 +485,19 @@ def toggle_detailed_scaling() -> None:
     save_configs()
 
 
+def open_map_overlay() -> None:
+    global map_overlay
+    # Imported here so a problem with the (draft) map feature can never stop the armament overlay from starting.
+    try:
+        if map_overlay is None:
+            from lib.map_overlay import MapOverlay
+
+            map_overlay = MapOverlay(root, path.join(RESOURCES_PATH, "maps"))
+        map_overlay.show()
+    except Exception as e:
+        log_error(e)
+
+
 def create_control_character_menu() -> None:
     """(Re)creates the character selector of the control window, which shares its value with the dropdown of the overlay."""
     global control_character_menu
@@ -556,7 +570,7 @@ def create_control_window() -> Toplevel:
     global control_character_frame, detailed_scaling_button, enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, screen_height_ui, screen_width_ui, control_window
     global language_var, language_dropdown, selected_language
     SIZE_X = 330
-    SIZE_Y = 310
+    SIZE_Y = 350
     if len(loaded_extensions) > 0:
         SIZE_Y += 40
     control_window = Toplevel()
@@ -635,6 +649,10 @@ def create_control_window() -> Toplevel:
         **button_style,
     )
     detailed_scaling_button.pack(side=TOP, fill="x", expand=True, pady=2)
+
+    Button(bottom_button_frame, text="Open Map (draft)", command=open_map_overlay, bg=BUTTON_QUIT_COLOR, activebackground=BUTTON_QUIT_ACTIVE_COLOR, **button_style).pack(
+        side=TOP, fill="x", expand=True, pady=2
+    )
 
     control_character_frame = Frame(control_window)
     control_character_frame.pack(side=TOP, fill="x", expand=False, padx=5, pady=4)
