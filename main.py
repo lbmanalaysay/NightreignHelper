@@ -10,7 +10,7 @@ from shutil import rmtree, move
 from datetime import datetime
 from PIL import Image, ImageGrab
 from pytesseract import pytesseract
-from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStructuringElement, COLOR_BGR2GRAY, THRESH_BINARY_INV, INTER_AREA, MORPH_TOPHAT, MORPH_RECT
+from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStructuringElement, COLOR_BGR2GRAY, COLOR_RGB2GRAY, THRESH_BINARY_INV, INTER_AREA, MORPH_TOPHAT, MORPH_RECT
 from inspect import getfullargspec
 from typing import Any, Callable
 from functools import lru_cache
@@ -76,6 +76,8 @@ debug_mode_button: Button
 detailed_scaling_button: Button
 map_overlay = None
 map_hotkeys = None
+map_feature = None
+control_panel = None
 detailed_scaling_enabled: bool = False
 control_character_frame: Frame | None = None
 control_character_menu: OptionMenu | None = None
@@ -291,6 +293,8 @@ def quit_app() -> None:
             map_hotkeys.stop()
         if map_overlay is not None:
             map_overlay._save_now()
+        if map_feature is not None:
+            map_feature.stop()
     except Exception as e:
         log_error(e)
     root.quit()
@@ -556,6 +560,94 @@ def start_map_hotkeys() -> None:
             print(f"Map hotkeys are not available: {map_hotkeys.error}")
     except Exception as e:
         log_error(e)
+
+
+class ConfigProxy:
+    """Stands in for a Tk button of the old control window when the new panel is used: the panel refreshes itself, so .config does nothing."""
+
+    def config(self, *args, **kwargs) -> None:
+        pass
+
+    configure = config
+
+
+class PanelHost:
+    """What the new control panel needs from this program."""
+
+    title = PROGRAM_NAME
+    version = VERSION
+    icon_path = ICON_PATH
+
+    @property
+    def languages(self) -> list[str]:
+        return list(LANGUAGES)
+
+    @property
+    def extensions_text(self) -> str:
+        if not loaded_extensions:
+            return ""
+        return "Extensions: " + ", ".join(loaded_extensions)
+
+    def characters(self) -> list[str]:
+        return [NO_CHARACTER, *get_all_character_names()]
+
+    def state(self) -> dict:
+        return {
+            "enabled": enabled,
+            "character_detection": character_detection_enabled,
+            "advanced": advanced_mode_enabled,
+            "detailed": detailed_scaling_enabled,
+            "debug": DEBUG,
+            "character": current_character_var.get(),
+            "language": selected_language,
+        }
+
+    def select_character(self, name: str) -> None:
+        current_character_var.set(name)
+        on_character_selected(None)
+
+    def select_language(self, name: str) -> None:
+        language_var.set(name)
+        on_language_selected(None)
+
+    toggle_enabled = staticmethod(lambda: toggle_enabled())
+    toggle_character_detection = staticmethod(lambda: toggle_character_detection())
+    toggle_advanced_mode = staticmethod(lambda: toggle_advanced_mode())
+    toggle_detailed_scaling = staticmethod(lambda: toggle_detailed_scaling())
+    toggle_debug_mode = staticmethod(lambda: toggle_debug_mode())
+    quit = staticmethod(lambda: quit_app())
+
+
+def grab_gray_region(bbox: tuple[int, int, int, int]) -> ndarray:
+    """Grayscale picture of a part of the screen, for the map tracking (a small grab is much cheaper than the whole screen)."""
+    return cvtColor(array(ImageGrab.grab(bbox=bbox)), COLOR_RGB2GRAY)
+
+
+def create_new_control_panel():
+    """Creates the modern Qt panel and the map feature. Returns the panel, or None (and the old window is used) if anything fails."""
+    global map_feature, control_panel, enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, detailed_scaling_button
+    try:
+        from lib.qt_bridge import start_qt
+
+        start_qt(root)
+        from lib.control_panel import ControlPanel
+        from lib.map_feature import MapFeature
+
+        makedirs(PROGRAM_DATA_PATH, exist_ok=True)
+        map_feature = MapFeature(root, path.join(RESOURCES_PATH, "maps"), MAP_SETTINGS_PATH, (screen_width_real, screen_height_real), PROGRAM_DATA_PATH)
+        proxy = ConfigProxy()
+        enable_disable_button = character_detection_button = advanced_mode_button = debug_mode_button = detailed_scaling_button = proxy
+        control_panel = ControlPanel(PanelHost(), map_feature)
+        control_panel.show()
+        map_feature.start(grab_gray_region)
+        map_feature.start_inputs()
+        return control_panel
+    except Exception as e:
+        log_error(e)
+        print(f"The new interface could not start, using the classic one: {e}")
+        map_feature = None
+        control_panel = None
+        return None
 
 
 def create_control_character_menu() -> None:
@@ -1126,8 +1218,11 @@ if __name__ == "__main__":
     pixelset_cache = PixelSetCache(PIXEL_SETS_PATH, selected_language, DEBUG)
     update_armament_feedback_labels()
     update_current_character_dropdown(None)
-    control_window = create_control_window()
-    start_map_hotkeys()
+    control_window = None
+    language_var = StringVar(value=selected_language)
+    if create_new_control_panel() is None:
+        control_window = create_control_window()
+        start_map_hotkeys()
     try:
         root.deiconify()
         do_start: bool

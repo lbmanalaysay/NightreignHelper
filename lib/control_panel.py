@@ -1,0 +1,350 @@
+"""The main window: armament controls and the (expandable) map overlay controls, in a modern dark style."""
+
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtGui import QColor, QIcon
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+
+from lib.controller import describe_hotkey, pad_hotkey_text
+from lib.keys import to_hotkey
+from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS
+from lib.map_feature import ACTIONS
+from lib.map_tracker import PERFORMANCE_PRESETS
+from lib.ui_widgets import ACCENT, STYLE, Section, SliderRow, ToggleRow, muted
+
+LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
+PRESET_NAMES = {"low": "Low  (lightest)", "balanced": "Balanced", "full": "Full  (most responsive)"}
+
+
+class BindButton(QPushButton):
+    """Shows a hotkey; click it and press a key (or controller buttons) to change it. Esc cancels, right-click clears."""
+
+    def __init__(self, feature, action: str, pad: bool):
+        super().__init__()
+        self.feature, self.action, self.pad = feature, action, pad
+        self.capturing = False
+        self.setStyleSheet("padding: 6px 4px; font-size: 12px;")
+        self.best: set[str] = set()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._poll_pad)
+        self.clicked.connect(self.start)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda _p: self.feature.set_binding(self.action, "", self.pad))
+        self.refresh()
+
+    def refresh(self) -> None:
+        if not self.capturing:
+            text = self.feature.settings["pad_hotkeys" if self.pad else "hotkeys"].get(self.action, "")
+            self.setText(describe_hotkey(text))
+
+    def start(self) -> None:
+        self.capturing = True
+        self.best = set()
+        self.setText("Press buttons…" if self.pad else "Press a key…")
+        self.setFocus()
+        if self.pad:
+            self.timer.start(30)
+
+    def stop(self) -> None:
+        self.capturing = False
+        self.timer.stop()
+        self.refresh()
+
+    def _poll_pad(self) -> None:
+        controller = self.feature.controller
+        pressed = set(controller.pressed) if controller else set()
+        if pressed:
+            if len(pressed) >= len(self.best):
+                self.best = pressed
+        elif self.best:
+            self.feature.set_binding(self.action, pad_hotkey_text(self.best), True)
+            self.stop()
+
+    def keyPressEvent(self, event):
+        if not self.capturing:
+            return super().keyPressEvent(event)
+        if event.key() == Qt.Key.Key_Escape:
+            return self.stop()
+        if self.pad:
+            return
+        from PySide6.QtGui import QKeySequence
+
+        mods = event.modifiers()
+        text = to_hotkey(
+            QKeySequence(event.key()).toString(),
+            bool(mods & Qt.KeyboardModifier.ControlModifier),
+            bool(mods & Qt.KeyboardModifier.AltModifier),
+            bool(mods & Qt.KeyboardModifier.ShiftModifier),
+            event.text(),
+        )
+        if text:
+            self.feature.set_binding(self.action, text, False)
+            self.stop()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        if self.capturing and not self.pad:
+            self.stop()
+
+
+class ControlPanel(QWidget):
+    def __init__(self, host, feature):
+        """host: the program's own functions (see main.py: PanelHost); feature: MapFeature."""
+        super().__init__()
+        self.host, self.feature = host, feature
+        self.picker = None
+        self.setWindowTitle(host.title)
+        if host.icon_path:
+            self.setWindowIcon(QIcon(host.icon_path))
+        self.setStyleSheet(STYLE)
+        self.resize(420, 780)
+        self.setMinimumWidth(380)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+        page = QWidget()
+        scroll.setWidget(page)
+        col = QVBoxLayout(page)
+        col.setContentsMargins(14, 14, 14, 14)
+        col.setSpacing(10)
+        self._header(col)
+        self._armament(col)
+        self._map(col)
+        self._controls(col)
+        col.addStretch(1)
+        self.refreshers: list = []
+        feature.listeners.append(self.refresh_map)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)  # catches changes made elsewhere (the detected character, hotkeys)
+        self.timer.start(400)
+        for widget in self.findChildren(QComboBox) + self.findChildren(BindButton):
+            widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)  # never let a long text make the window wider
+        self.refresh()
+
+    # ---- building ------------------------------------------------------------------------------------------------------------------
+    def _header(self, col) -> None:
+        row = QHBoxLayout()
+        title = QLabel(self.host.title)
+        title.setProperty("title", True)
+        row.addWidget(title, 1)
+        self.version_label = muted(QLabel(f"v{self.host.version}"))
+        row.addWidget(self.version_label)
+        col.addLayout(row)
+        buttons = QHBoxLayout()
+        self.enable_switch = ToggleRow("Overlay detection", "Reads items on the inventory and loot screens")
+        self.enable_switch.changed.connect(lambda _on: self.host.toggle_enabled())
+        buttons.addWidget(self.enable_switch, 1)
+        quit_button = QPushButton("Quit")
+        quit_button.setProperty("danger", True)
+        quit_button.clicked.connect(self.host.quit)
+        buttons.addWidget(quit_button)
+        col.addLayout(buttons)
+
+    def _armament(self, col) -> None:
+        section = Section("Armaments", expanded=True)
+        self.character_detection = ToggleRow("Character detection", "Finds your character on the selection screen")
+        self.character_detection.changed.connect(lambda _on: self.host.toggle_character_detection())
+        self.advanced = ToggleRow("Advanced mode", "Shows the full scaling text")
+        self.advanced.changed.connect(lambda _on: self.host.toggle_advanced_mode())
+        self.detailed = ToggleRow("Detailed scaling", "Per-level scaling numbers")
+        self.detailed.changed.connect(lambda _on: self.host.toggle_detailed_scaling())
+        self.debug = ToggleRow("Debug mode", "Shows what is being read (for troubleshooting)")
+        self.debug.changed.connect(lambda _on: self.host.toggle_debug_mode())
+        for widget in (self.character_detection, self.advanced, self.detailed, self.debug):
+            section.add(widget)
+        grid = QGridLayout()
+        grid.addWidget(QLabel("Character"), 0, 0)
+        self.character_combo = QComboBox()
+        self.character_combo.addItems(self.host.characters())
+        self.character_combo.activated.connect(lambda _i: self.host.select_character(self.character_combo.currentText()))
+        grid.addWidget(self.character_combo, 0, 1)
+        grid.addWidget(QLabel("Language"), 1, 0)
+        self.language_combo = QComboBox()
+        self.language_combo.addItems(self.host.languages)
+        self.language_combo.activated.connect(lambda _i: self.host.select_language(self.language_combo.currentText()))
+        grid.addWidget(self.language_combo, 1, 1)
+        grid.setColumnStretch(1, 1)
+        holder = QWidget()
+        holder.setLayout(grid)
+        section.add(holder)
+        if self.host.extensions_text:
+            section.add(muted(QLabel(self.host.extensions_text)))
+        col.addWidget(section)
+
+    def _map(self, col) -> None:
+        f = self.feature
+        section = Section("Map overlay", expanded=False)
+        self.map_section = section
+        self.pattern_label = QLabel("")
+        self.pattern_label.setWordWrap(True)
+        self.pattern_label.setStyleSheet("font-weight: 700;")
+        section.add(self.pattern_label)
+        self.status_label = muted(QLabel(""))
+        self.status_label.setWordWrap(True)
+        section.add(self.status_label)
+        row = QHBoxLayout()
+        find = QPushButton("Find pattern…")
+        find.setProperty("accent", True)
+        find.clicked.connect(self.open_picker)
+        previous, following = QPushButton("◀"), QPushButton("▶")
+        previous.setFixedWidth(40)
+        following.setFixedWidth(40)
+        previous.clicked.connect(lambda: f.step_pattern(-1))
+        following.clicked.connect(lambda: f.step_pattern(1))
+        row.addWidget(find, 1)
+        row.addWidget(previous)
+        row.addWidget(following)
+        holder = QWidget()
+        holder.setLayout(row)
+        section.add(holder)
+        self.overlay_switch = ToggleRow("Show overlay", "Dots and labels over the game's map (needs 3 patterns or fewer)")
+        self.overlay_switch.changed.connect(lambda _on: f.toggle_overlay())
+        section.add(self.overlay_switch)
+        self.toggles: dict[str, ToggleRow] = {}
+        for key, text, hint in (
+            ("auto_show", "Show only when the map is open", "Hides itself when you leave the map tab"),
+            ("follow_game_map", "Follow the game's zoom and scrolling", "Matches the in-game map automatically"),
+            ("show_labels", "Labels", "Names next to the dots"),
+        ):
+            row_widget = ToggleRow(text, hint)
+            row_widget.changed.connect(lambda on, k=key: f.set_option(k, on))
+            self.toggles[key] = row_widget
+            section.add(row_widget)
+        self.edit_switch = ToggleRow("Edit alignment", "Drag the overlay to line it up (used when not following the game)")
+        self.edit_switch.changed.connect(f.set_edit)
+        section.add(self.edit_switch)
+        nudge = QGridLayout()
+        for text, args, pos in (("◀", (-4, 0, 1.0), (0, 0)), ("▲", (0, -4, 1.0), (0, 1)), ("▼", (0, 4, 1.0), (0, 2)), ("▶", (4, 0, 1.0), (0, 3)),
+                                ("−", (0, 0, 1 / 1.01), (0, 4)), ("+", (0, 0, 1.01), (0, 5))):
+            b = QPushButton(text)
+            b.setAutoRepeat(True)
+            b.setAutoRepeatInterval(30)
+            b.clicked.connect(lambda _c=False, a=args: f.nudge(*a))
+            nudge.addWidget(b, *pos)
+        reset = QPushButton("Reset")
+        reset.clicked.connect(f.reset_alignment)
+        nudge.addWidget(reset, 0, 6)
+        self.nudge_holder = QWidget()
+        self.nudge_holder.setLayout(nudge)
+        section.add(self.nudge_holder)
+        grid = QGridLayout()
+        grid.addWidget(QLabel("Label length"), 0, 0)
+        self.level_combo = QComboBox()
+        for level in LEVELS:
+            self.level_combo.addItem(LEVEL_NAMES[level], level)
+        self.level_combo.activated.connect(lambda _i: f.set_option("label_level", self.level_combo.currentData()))
+        grid.addWidget(self.level_combo, 0, 1)
+        grid.addWidget(QLabel("Performance"), 1, 0)
+        self.preset_combo = QComboBox()
+        for preset in PERFORMANCE_PRESETS:
+            self.preset_combo.addItem(PRESET_NAMES[preset], preset)
+        self.preset_combo.activated.connect(lambda _i: f.set_option("preset", self.preset_combo.currentData()))
+        grid.addWidget(self.preset_combo, 1, 1)
+        grid.setColumnStretch(1, 1)
+        holder = QWidget()
+        holder.setLayout(grid)
+        section.add(holder)
+        self.sliders: dict[str, SliderRow] = {}
+        for key, text, low, high, suffix in (("opacity", "Opacity", 20, 100, "%"), ("dot_size", "Dot size", 2, 12, ""), ("font_size", "Label size", 8, 22, "")):
+            slider = SliderRow(text, low, high, suffix)
+            slider.changed.connect(lambda value, k=key: f.set_option(k, value))
+            self.sliders[key] = slider
+            section.add(slider)
+        section.add(muted(QLabel("Show these places:")))
+        chips = QGridLayout()
+        self.category_boxes: dict[str, QCheckBox] = {}
+        for i, (category, name) in enumerate(CATEGORY_NAMES.items()):
+            box = QCheckBox(name)
+            color = CATEGORY_COLORS.get(category, "#ffffff")
+            box.setStyleSheet(f"QCheckBox {{ color: {color}; font-weight: 600; }}")
+            box.toggled.connect(lambda on, c=category: f.set_category(c, on))
+            self.category_boxes[category] = box
+            chips.addWidget(box, i // 2, i % 2)
+        holder = QWidget()
+        holder.setLayout(chips)
+        section.add(holder)
+        col.addWidget(section)
+
+    def _controls(self, col) -> None:
+        section = Section("Hotkeys and controller", expanded=False)
+        section.add(muted(QLabel("Click a button, then press a key or controller buttons. Right-click clears.")))
+        grid = QGridLayout()
+        grid.addWidget(muted(QLabel("Action")), 0, 0)
+        grid.addWidget(muted(QLabel("Keyboard")), 0, 1)
+        grid.addWidget(muted(QLabel("Controller")), 0, 2)
+        self.bind_buttons: list[BindButton] = []
+        for row, (action, name) in enumerate(ACTIONS.items(), start=1):
+            grid.addWidget(QLabel(name), row, 0)
+            for column, pad in ((1, False), (2, True)):
+                button = BindButton(self.feature, action, pad)
+                self.bind_buttons.append(button)
+                grid.addWidget(button, row, column)
+        grid.setColumnStretch(0, 2)
+        grid.setColumnStretch(1, 2)
+        grid.setColumnStretch(2, 2)
+        holder = QWidget()
+        holder.setLayout(grid)
+        section.add(holder)
+        self.controller_label = muted(QLabel(""))
+        section.add(self.controller_label)
+        col.addWidget(section)
+
+    # ---- refreshing ----------------------------------------------------------------------------------------------------------------
+    def open_picker(self) -> None:
+        from lib.pattern_picker import PatternPicker
+
+        if self.picker is None:
+            self.picker = PatternPicker(self.feature)
+        self.picker.show()
+        self.picker.raise_()
+        self.picker.activateWindow()
+
+    def refresh(self) -> None:
+        state = self.host.state()
+        self.enable_switch.set_value(state["enabled"])
+        self.character_detection.set_value(state["character_detection"])
+        self.advanced.set_value(state["advanced"])
+        self.detailed.set_value(state["detailed"])
+        self.debug.set_value(state["debug"])
+        for combo, value in ((self.character_combo, state["character"]), (self.language_combo, state["language"])):
+            if combo.currentText() != value and not combo.view().isVisible():
+                index = combo.findText(value)
+                if index >= 0:
+                    combo.blockSignals(True)
+                    combo.setCurrentIndex(index)
+                    combo.blockSignals(False)
+        controller = self.feature.controller
+        self.controller_label.setText("Controller detected" if controller and controller.connected else "No controller detected (Xbox controllers are supported)")
+        self.refresh_map()
+
+    def refresh_map(self) -> None:
+        f, s = self.feature, self.feature.settings
+        found = f.candidates()
+        seed = f.current_seed()
+        if seed:
+            position = f"  ({f.index % len(found) + 1}/{len(found)})" if len(found) > 1 else ""
+            self.pattern_label.setText(f.seed_title(seed) + position)
+        else:
+            self.pattern_label.setText("Use “Find pattern…” to narrow it down" if found else "No pattern matches")
+        self.status_label.setText(f.status())
+        self.overlay_switch.set_value(s["overlay_enabled"])
+        for key, row in self.toggles.items():
+            row.set_value(s[key])
+        self.edit_switch.set_value(f.edit_mode)
+        self.nudge_holder.setVisible(f.edit_mode)
+        self.level_combo.setCurrentIndex(max(0, self.level_combo.findData(s["label_level"])))
+        self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(s["preset"])))
+        for key, slider in self.sliders.items():
+            slider.set_value(int(s[key]))
+        for category, box in self.category_boxes.items():
+            box.blockSignals(True)
+            box.setChecked(bool(s["categories"].get(category, True)))
+            box.blockSignals(False)
+        for button in self.bind_buttons:
+            button.refresh()
+
+    def closeEvent(self, event):
+        self.host.quit()
+        event.accept()

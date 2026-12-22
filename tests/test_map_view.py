@@ -88,7 +88,7 @@ def test_settings_roundtrip_and_damaged_files(tmp_path):
     save_settings(file, settings)
     loaded = load_settings(file)
     assert loaded["opacity"] == 55 and loaded["seed"] == "042" and loaded["hotkeys"]["toggle_map"] == "<ctrl>+<alt>+j"
-    assert loaded["hotkeys"]["zoom_in"] == DEFAULT_HOTKEYS["zoom_in"]  # keys missing from the file keep their default
+    assert loaded["hotkeys"]["toggle_overlay"] == DEFAULT_HOTKEYS["toggle_overlay"]  # keys missing from the file keep their default
     (tmp_path / "s.json").write_text('{"opacity": "not a number", "hotkeys": 5}')
     assert load_settings(file) == default_settings()
     (tmp_path / "s.json").write_text("{broken")

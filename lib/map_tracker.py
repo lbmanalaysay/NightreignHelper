@@ -78,15 +78,19 @@ class MapTracker:
         left, top, right, bottom = self.panel
         return int(left * 1920 * unit + center_shift), int(top * 1080 * unit), int(right * 1920 * unit + center_shift), int(bottom * 1080 * unit)
 
-    def locate(self, gray: np.ndarray, variants: list[str] | None = None) -> MapPlacement | None:
+    def locate(self, gray: np.ndarray, variants: list[str] | None = None, origin: tuple[int, int] | None = None) -> MapPlacement | None:
         """
         Finds the map in a grayscale screenshot. `variants` are the map images to try (all of them when not given, which is only needed
         for the first detection; afterwards the known variant is enough, which is five times faster).
         """
         started = perf_counter()
-        height, width = gray.shape[:2]
-        x0, y0, x1, y1 = self.panel_rect(width, height)
-        panel = gray[y0:y1, x0:x1]
+        if origin is None:
+            height, width = gray.shape[:2]
+            x0, y0, x1, y1 = self.panel_rect(width, height)
+            panel = gray[y0:y1, x0:x1]
+        else:  # `gray` is already only the map panel (cheaper to grab), whose top-left corner is at `origin` on the screen
+            x0, y0 = origin
+            panel = gray
         factor = min(1.0, PERFORMANCE_PRESETS[self.preset]["process_height"] / panel.shape[0])
         small = cv2.resize(panel, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else panel
         keypoints, descriptors = self.sift.detectAndCompute(small, None)
@@ -125,10 +129,10 @@ class MapTracker:
             self.last = best
         return best
 
-    def track(self, gray: np.ndarray) -> MapPlacement | None:
+    def track(self, gray: np.ndarray, origin: tuple[int, int] | None = None) -> MapPlacement | None:
         """Follows the map once it has been found: only the known variant is tried, and if that fails all of them are (the map changed)."""
         if self.last is not None:
-            placement = self.locate(gray, [self.last.variant])
+            placement = self.locate(gray, [self.last.variant], origin)
             if placement is not None:
                 return placement
-        return self.locate(gray)
+        return self.locate(gray, None, origin)

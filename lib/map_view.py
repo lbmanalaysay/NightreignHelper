@@ -111,22 +111,46 @@ def options_for(seeds: list[dict], criteria: dict[str, str], field: str) -> list
 
 # ---- Settings ---------------------------------------------------------------------------------------------------------------------------
 
+# Keyboard hotkeys use the pynput format ("<ctrl>+<alt>+m"); controller buttons are written "pad:back+dpad_up" (see lib/controller.py).
 DEFAULT_HOTKEYS: dict[str, str] = {
-    "toggle_map": "<ctrl>+<alt>+m",
-    "zoom_in": "<ctrl>+<alt>+=",
-    "zoom_out": "<ctrl>+<alt>+-",
-    "fit": "<ctrl>+<alt>+0",
-    "pan_left": "<ctrl>+<alt>+<left>",
-    "pan_right": "<ctrl>+<alt>+<right>",
-    "pan_up": "<ctrl>+<alt>+<up>",
-    "pan_down": "<ctrl>+<alt>+<down>",
+    "toggle_overlay": "<ctrl>+<alt>+m",
     "next_pattern": "<ctrl>+<alt>+<page_down>",
     "previous_pattern": "<ctrl>+<alt>+<page_up>",
+    "toggle_labels": "<ctrl>+<alt>+l",
+    "cycle_label_level": "<ctrl>+<alt>+k",
+    "toggle_edit": "<ctrl>+<alt>+e",
+}
+# Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
+DEFAULT_PAD_HOTKEYS: dict[str, str] = {
+    "toggle_overlay": "pad:back+dpad_up",
+    "next_pattern": "pad:back+dpad_right",
+    "previous_pattern": "pad:back+dpad_left",
+    "toggle_labels": "pad:back+dpad_down",
 }
 
 
 def default_settings() -> dict:
-    return {"geometry": "900x700+40+40", "opacity": 90, "categories": {}, "criteria": {}, "seed": "", "hotkeys": dict(DEFAULT_HOTKEYS)}
+    return {
+        "geometry": "900x700+40+40",
+        "opacity": 90,
+        "categories": {},
+        "criteria": {},
+        "seed": "",
+        "hotkeys": dict(DEFAULT_HOTKEYS),
+        "pad_hotkeys": dict(DEFAULT_PAD_HOTKEYS),
+        "constraints": [],  # what the player plotted: [{"x":..,"y":..,"label":".."|null}], see apply_constraints
+        "overlay_enabled": False,
+        "auto_show": True,  # show the overlay only while the game's map is open
+        "follow_game_map": True,  # follow the zoom and scrolling of the game's map
+        "show_labels": True,
+        "label_level": "short",
+        "dot_size": 5,
+        "font_size": 11,
+        "colors": {},
+        "preset": "balanced",
+        "calibration": {},  # manual alignment per screen size: {"1920x1080": {"scale":..,"x":..,"y":..}}
+        "criteria_map": "",
+    }
 
 
 def load_settings(settings_path: str) -> dict:
@@ -139,8 +163,9 @@ def load_settings(settings_path: str) -> dict:
         return settings
     if isinstance(saved, dict):
         for key, value in saved.items():
-            if key == "hotkeys" and isinstance(value, dict):
-                settings["hotkeys"].update({k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)})
+            if key in ("hotkeys", "pad_hotkeys"):
+                if isinstance(value, dict):
+                    settings[key].update({k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)})
             elif key in settings and isinstance(value, type(settings[key])):
                 settings[key] = value
     return settings
@@ -152,3 +177,56 @@ def save_settings(settings_path: str, settings: dict) -> None:
             dump(settings, file, indent=2)
     except OSError:
         pass  # Settings are a convenience, never a reason to fail
+
+
+# ---- Plotting: narrowing the patterns down with what the player sees on the in-game map -------------------------------------------------
+
+POI_RADIUS = 12.0  # map pixels: two points closer than this are "the same place" (the points of different patterns can differ a little)
+NOTHING = "(nothing here)"
+
+
+def _near(poi: dict, x: float, y: float, radius: float) -> bool:
+    return (poi["x"] - x) ** 2 + (poi["y"] - y) ** 2 <= radius * radius
+
+
+def labels_at(seeds: list[dict], x: float, y: float, radius: float = POI_RADIUS) -> list[tuple[str, int]]:
+    """What the remaining patterns have at a place on the map, as [(label, number of patterns)] with the most common first."""
+    counts: dict[str, int] = {}
+    for seed in seeds:
+        found = {p.get("label", "") for p in seed.get("pois", []) if _near(p, x, y, radius)}
+        for label in found or {NOTHING}:
+            counts[label] = counts.get(label, 0) + 1
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+def apply_constraints(seeds: list[dict], constraints: list[dict], radius: float = POI_RADIUS) -> list[dict]:
+    """Patterns that have, at every plotted place, the label the player saw there (label NOTHING or None: nothing is there)."""
+    result = seeds
+    for c in constraints:
+        x, y, label = c["x"], c["y"], c.get("label") or NOTHING
+        if label == NOTHING:
+            result = [s for s in result if not any(_near(p, x, y, radius) for p in s.get("pois", []))]
+        else:
+            result = [s for s in result if any(_near(p, x, y, radius) and p.get("label") == label for p in s.get("pois", []))]
+    return result
+
+
+def informative_places(seeds: list[dict], limit: int = 40) -> list[tuple[float, float, int]]:
+    """
+    Places where the remaining patterns differ the most, as [(x, y, number of different things there)]. The plotting window highlights them,
+    so the player knows where to look first. Places are the points of the patterns merged by distance.
+    """
+    clusters: list[list] = []  # [x, y, set of labels]
+    for seed in seeds:
+        for p in seed.get("pois", []):
+            for c in clusters:
+                if _near(p, c[0], c[1], POI_RADIUS):
+                    c[2].add(p.get("label", ""))
+                    break
+            else:
+                clusters.append([p["x"], p["y"], {p.get("label", "")}])
+    scored = []
+    for x, y, labels in clusters:
+        scored.append((x, y, len(labels) + (1 if any(not any(_near(p, x, y, POI_RADIUS) for p in s.get("pois", [])) for s in seeds) else 0)))
+    scored.sort(key=lambda t: -t[2])
+    return scored[:limit]
