@@ -44,3 +44,17 @@ def test_load_map_data_handles_missing_and_bad_files(tmp_path):
     (tmp_path / "maps.json").write_text('{"maps":[{"id":"a","size":[1,1]}],"seeds":[{"id":"1","map":"a"},{"id":"2","map":"zzz"}]}')
     maps, seeds = load_map_data(str(tmp_path))
     assert len(maps) == 1 and [s["id"] for s in seeds] == ["1"]
+
+
+def test_bundled_map_data_is_complete():
+    maps_path = os.path.join(os.path.dirname(__file__), "..", "resources", "maps")
+    maps, seeds = load_map_data(maps_path)
+    assert len(seeds) == 320 and len(maps) == 5
+    for map_info in maps:
+        assert os.path.isfile(os.path.join(maps_path, map_info["image"]))
+    width, height = maps[0]["size"]
+    for seed in seeds:
+        assert seed["pois"]
+        for poi in seed["pois"]:
+            assert -50 <= poi["x"] <= width + 50 and -50 <= poi["y"] <= height + 50
+            assert not poi["label"].endswith(": empty")

@@ -650,7 +650,7 @@ def create_control_window() -> Toplevel:
     )
     detailed_scaling_button.pack(side=TOP, fill="x", expand=True, pady=2)
 
-    Button(bottom_button_frame, text="Open Map (draft)", command=open_map_overlay, bg=BUTTON_QUIT_COLOR, activebackground=BUTTON_QUIT_ACTIVE_COLOR, **button_style).pack(
+    Button(bottom_button_frame, text="Open Map", command=open_map_overlay, bg=BUTTON_QUIT_COLOR, activebackground=BUTTON_QUIT_ACTIVE_COLOR, **button_style).pack(
         side=TOP, fill="x", expand=True, pady=2
     )
 

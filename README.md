@@ -110,7 +110,7 @@ Changes made in this fork:
 - Fixed the Dormant Power and Shop screens no longer being recognized after the mod had learned them once (pixel sets were saved under the wrong name; older saved files are still understood).
 - **Detailed Scaling** can be turned on with a button in the control window: icons for each scaling attribute of an armament, and a line showing the character's favored attributes (based on the "detailed scaling" extension by SKCrawford).
 - A **Character** selector in the control window, for when the character cannot be detected (for example after alt-tabbing).
-- **Map overlay (draft):** an *Open Map (draft)* button opens a zoomable, pannable map window (mouse wheel to zoom, drag to move, double click to fit, opacity slider). It currently ships with sample data only; see `lib/map_view.py` for the data format in `resources/maps/maps.json`.
+- **Map overlay:** the *Open Map* button opens a zoomable map window with all 320 map patterns. Pick a Nightlord and pattern, toggle categories (bases, evergaols, bosses...), zoom with the mouse wheel, drag to move, double click to fit, and use the opacity slider to see the game behind it. Data and map images come from the MIT-licensed [Nightreign Router](https://github.com/NikVince/nightreign-map-router) by NikVince (see `tools/build_map_data.py`), whose pattern data is from thefifthmatt's spreadsheet.
 - Debug Mode can be turned on and off from the control window, and writes a log file to the `debug` folder in the program data folder (`%LOCALAPPDATA%\Nightreign Armament Helper\debug`).
 - The language data is downloaded only when missing, so the mod also starts without an internet connection.
 - Added unit tests (`tests` folder) and fixed a few small bugs.
@@ -155,6 +155,7 @@ Check out his mod **Nightreign Auto-Timer** on [Nexus Mods](https://www.nexusmod
 
 ### Related projects
 
+- [Nightreign Router](https://github.com/NikVince/nightreign-map-router) by **NikVince** (MIT License) is the source of the map tiles, POI coordinates and the 320 map patterns used by the map overlay. The map images are game assets (c) FromSoftware / Bandai Namco, so this project must stay non-commercial.
 - [Nightreign Overlay](https://github.com/shahf215/Nightreign-Overlay) by **shahf215** is a seed finder and map overlay for Nightreign. It is a separate project with its own license ("personal, non-commercial use"), so none of its code is included here; it is listed as a recommended companion tool and as the inspiration for a possible future map overlay.
 - [thefifthmatt's Nightreign pattern sheet](https://thefifthmatt.github.io/nightreign/) is the source of the map seed information used by that overlay.
 

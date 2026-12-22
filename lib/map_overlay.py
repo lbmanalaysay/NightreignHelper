@@ -1,11 +1,21 @@
 """Draft of the map overlay window (Tk). Zoom with the mouse wheel or +/-, drag to pan, double click to fit the map."""
 
-from tkinter import Toplevel, Canvas, Frame, Button, Label, StringVar, OptionMenu, Scale, HORIZONTAL, LEFT, TOP, BOTH, X
+from tkinter import Toplevel, Canvas, Frame, Button, Label, StringVar, BooleanVar, Checkbutton, OptionMenu, Scale, HORIZONTAL, LEFT, TOP, BOTH, X
 from os import path
 from PIL import Image, ImageTk
 from lib.map_view import ViewTransform, load_map_data, ZOOM_STEP
 
-CATEGORY_COLORS = {"church": "#f5d742", "spawn": "#4caf50", "boss": "#e53935", "camp": "#42a5f5", "default": "#ffffff"}
+CATEGORIES = {  # id: (label, color)
+    "spawn": ("Spawn", "#4caf50"),
+    "castle": ("Castle", "#ff9800"),
+    "major_base": ("Major bases", "#42a5f5"),
+    "minor_base": ("Minor bases", "#90caf9"),
+    "evergaol": ("Evergaols", "#ba68c8"),
+    "boss": ("Arena bosses", "#e53935"),
+    "field_boss": ("Field bosses", "#ef9a9a"),
+    "rotted_woods": ("Rotted woods", "#a1887f"),
+    "other": ("Other", "#ffffff"),
+}
 
 
 class MapOverlay:
@@ -22,11 +32,13 @@ class MapOverlay:
 
         bar = Frame(self.window)
         bar.pack(side=TOP, fill=X)
+        self.lords = ["All"] + sorted({s.get("nightlord", "?") for s in self.seeds})
+        self.lord_var = StringVar(value="All")
+        OptionMenu(bar, self.lord_var, *self.lords, command=lambda _: self.update_seed_menu()).pack(side=LEFT, padx=(4, 0))
         self.seed_var = StringVar()
-        names = [f"{s['id']} ({s['map']})" for s in self.seeds] or ["(no map data)"]
-        self.seed_var.set(names[0])
-        self.seed_menu = OptionMenu(bar, self.seed_var, *names, command=lambda _: self.load_seed())
-        self.seed_menu.pack(side=LEFT, padx=4)
+        self.seed_bar = Frame(bar)
+        self.seed_bar.pack(side=LEFT)
+        self.seed_menu = None
         Button(bar, text="+", width=3, command=lambda: self.zoom_center(ZOOM_STEP)).pack(side=LEFT)
         Button(bar, text="-", width=3, command=lambda: self.zoom_center(1 / ZOOM_STEP)).pack(side=LEFT)
         Button(bar, text="Fit", command=self.fit).pack(side=LEFT, padx=4)
@@ -34,6 +46,16 @@ class MapOverlay:
         opacity = Scale(bar, from_=30, to=100, orient=HORIZONTAL, length=110, command=lambda v: self.window.attributes("-alpha", int(v) / 100))
         opacity.set(90)
         opacity.pack(side=LEFT)
+
+        filter_bar = Frame(self.window)
+        filter_bar.pack(side=TOP, fill=X)
+        self.category_vars = {}
+        for cid, (label, color) in CATEGORIES.items():
+            var = BooleanVar(value=True)
+            self.category_vars[cid] = var
+            Checkbutton(filter_bar, text=label, variable=var, fg=color, selectcolor="#222", command=self.redraw).pack(side=LEFT, padx=2)
+        self.info_var = StringVar()
+        Label(self.window, textvariable=self.info_var, anchor="w", justify=LEFT, font=("Arial", 9)).pack(side=TOP, fill=X, padx=6)
 
         self.canvas = Canvas(self.window, bg="#101418", highlightthickness=0)
         self.canvas.pack(side=TOP, fill=BOTH, expand=True)
@@ -50,13 +72,39 @@ class MapOverlay:
         self._photo = None
         self.map_size = (1000, 1000)
         self.pois: list[dict] = []
+        self.visible_seeds: list[dict] = []
+        self.update_seed_menu()
+
+    @staticmethod
+    def _seed_name(seed: dict) -> str:
+        return f"{seed['id']}  {seed.get('nightlord', '')}  ({seed['map']})"
+
+    def update_seed_menu(self) -> None:
+        """Rebuilds the seed list for the selected Nightlord."""
+        lord = self.lord_var.get()
+        self.visible_seeds = [s for s in self.seeds if lord == "All" or s.get("nightlord") == lord]
+        names = [self._seed_name(s) for s in self.visible_seeds] or ["(no map data)"]
+        if self.seed_menu is not None:
+            self.seed_menu.destroy()
+        self.seed_var.set(names[0])
+        self.seed_menu = OptionMenu(self.seed_bar, self.seed_var, *names, command=lambda _: self.load_seed())
+        self.seed_menu.pack(side=LEFT)
         self.load_seed()
 
     def load_seed(self) -> None:
-        if not self.seeds:
+        names = [self._seed_name(s) for s in self.visible_seeds]
+        if self.seed_var.get() not in names:
             self._image, self.pois = None, []
+            self.info_var.set("No map data found. Run tools/build_map_data.py to create resources/maps.")
             return self.redraw()
-        seed = self.seeds[[f"{s['id']} ({s['map']})" for s in self.seeds].index(self.seed_var.get())]
+        seed = self.visible_seeds[names.index(self.seed_var.get())]
+        self.info_var.set(
+            f"{seed.get('nightlord', '')} | Event: {seed.get('event') or 'none'}\n"
+            f"Night 1: {seed['night1']['boss']} (circle: {seed['night1']['circle']})   "
+            f"Night 2: {seed['night2']['boss']} (circle: {seed['night2']['circle']})"
+            if "night1" in seed
+            else ""
+        )
         map_info = next(m for m in self.maps if m["id"] == seed["map"])
         self.map_size = tuple(map_info["size"])
         self.pois = seed.get("pois", [])
@@ -116,10 +164,13 @@ class MapOverlay:
                 c.create_line(x0, gy, x1, gy, fill="#232c35")
         radius = max(3, min(10, 5 * v.scale))
         for poi in self.pois:
+            category = poi.get("category", "other") if poi.get("category") in CATEGORIES else "other"
+            if not self.category_vars[category].get():
+                continue
             px, py = v.to_screen(poi["x"], poi["y"])
             if -20 <= px <= w + 20 and -20 <= py <= h + 20:
-                color = CATEGORY_COLORS.get(poi.get("category", ""), CATEGORY_COLORS["default"])
+                color = CATEGORIES[category][1]
                 c.create_oval(px - radius, py - radius, px + radius, py + radius, fill=color, outline="black")
-                if v.scale >= 0.6 and poi.get("label"):
+                if v.scale >= 0.9 and poi.get("label"):
                     c.create_text(px + radius + 3, py, text=poi["label"], anchor="w", fill="white", font=("Arial", 9))
         c.create_text(8, h - 8, text=f"zoom {v.scale:.2f}x", anchor="sw", fill="#8899aa", font=("Consolas", 9))
