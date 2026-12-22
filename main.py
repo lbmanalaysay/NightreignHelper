@@ -43,6 +43,7 @@ RESOURCES_PATH: str = path.join(BASE_PATH, "resources")
 
 EXTENSIONS_PATH: str = path.join(PROGRAM_DATA_PATH, "extensions")
 CONFIG_PATH: str = path.join(PROGRAM_DATA_PATH, "config.json")
+MAP_SETTINGS_PATH: str = path.join(PROGRAM_DATA_PATH, "map_settings.json")
 ERROR_LOG_PATH: str = path.join(PROGRAM_DATA_PATH, f"error_log_{PROGRAM_START_TIME}.txt")
 
 TESSERACT_PATH: str = path.join(RESOURCES_PATH, "Tesseract-OCR", "tesseract.exe")
@@ -74,6 +75,7 @@ advanced_mode_button: Button
 debug_mode_button: Button
 detailed_scaling_button: Button
 map_overlay = None
+map_hotkeys = None
 detailed_scaling_enabled: bool = False
 control_character_frame: Frame | None = None
 control_character_menu: OptionMenu | None = None
@@ -284,6 +286,13 @@ def on_language_selected(e) -> None:
 
 def quit_app() -> None:
     global root, character_detection_thread, menu_detection_thread, armament_detection_thread, replace_armament_detection_thread
+    try:
+        if map_hotkeys is not None:
+            map_hotkeys.stop()
+        if map_overlay is not None:
+            map_overlay._save_now()
+    except Exception as e:
+        log_error(e)
     root.quit()
     character_detection_thread.stop()
     menu_detection_thread.stop()
@@ -485,15 +494,66 @@ def toggle_detailed_scaling() -> None:
     save_configs()
 
 
-def open_map_overlay() -> None:
+def get_map_overlay():
     global map_overlay
-    # Imported here so a problem with the (draft) map feature can never stop the armament overlay from starting.
-    try:
-        if map_overlay is None:
-            from lib.map_overlay import MapOverlay
+    # Imported here so a problem with the map feature can never stop the armament overlay from starting.
+    if map_overlay is None:
+        from lib.map_overlay import MapOverlay
 
-            map_overlay = MapOverlay(root, path.join(RESOURCES_PATH, "maps"))
-        map_overlay.show()
+        makedirs(PROGRAM_DATA_PATH, exist_ok=True)
+        map_overlay = MapOverlay(root, path.join(RESOURCES_PATH, "maps"), MAP_SETTINGS_PATH)
+    return map_overlay
+
+
+def open_map_overlay() -> None:
+    try:
+        get_map_overlay().show()
+    except Exception as e:
+        log_error(e)
+
+
+def toggle_map_overlay() -> None:
+    try:
+        get_map_overlay().toggle()
+    except Exception as e:
+        log_error(e)
+
+
+def map_action(method: str, *args) -> Callable[[], None]:
+    """Hotkey action that calls a method of the map overlay, but only while its window is open."""
+
+    def action() -> None:
+        try:
+            if map_overlay is not None and map_overlay.is_visible():
+                getattr(map_overlay, method)(*args)
+        except Exception as e:
+            log_error(e)
+
+    return action
+
+
+def start_map_hotkeys() -> None:
+    global map_hotkeys
+    try:
+        from lib.hotkeys import HotkeyManager
+        from lib.map_view import load_settings, ZOOM_STEP
+
+        step = 80
+        actions = {
+            "toggle_map": toggle_map_overlay,
+            "zoom_in": map_action("zoom_center", ZOOM_STEP),
+            "zoom_out": map_action("zoom_center", 1 / ZOOM_STEP),
+            "fit": map_action("fit"),
+            "pan_left": map_action("pan_by", step, 0),
+            "pan_right": map_action("pan_by", -step, 0),
+            "pan_up": map_action("pan_by", 0, step),
+            "pan_down": map_action("pan_by", 0, -step),
+            "next_pattern": map_action("step_pattern", 1),
+            "previous_pattern": map_action("step_pattern", -1),
+        }
+        map_hotkeys = HotkeyManager(root, load_settings(MAP_SETTINGS_PATH)["hotkeys"], actions)
+        if not map_hotkeys.start():
+            print(f"Map hotkeys are not available: {map_hotkeys.error}")
     except Exception as e:
         log_error(e)
 
@@ -1067,6 +1127,7 @@ if __name__ == "__main__":
     update_armament_feedback_labels()
     update_current_character_dropdown(None)
     control_window = create_control_window()
+    start_map_hotkeys()
     try:
         root.deiconify()
         do_start: bool

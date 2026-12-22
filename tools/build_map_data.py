@@ -90,6 +90,7 @@ def main() -> None:
             "id": f"{int(layout['Layout Number']):03d}",
             "map": VARIANTS[layout["Shifting Earth"]][0],
             "nightlord": layout["Nightlord"],
+            "spawn": layout.get("Spawn Point", ""),
             "event": layout.get("Special Event") or "",
             "night1": {"boss": layout.get("Night 1 Boss", ""), "circle": layout.get("Night 1 Circle", "")},
             "night2": {"boss": layout.get("Night 2 Boss", ""), "circle": layout.get("Night 2 Circle", "")},

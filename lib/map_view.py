@@ -10,7 +10,7 @@ Coordinates are pixels of the map image. "image" is optional; without it a plain
 """
 
 from dataclasses import dataclass
-from json import load
+from json import load, dump
 from os import path
 
 MIN_SCALE = 0.2
@@ -68,3 +68,87 @@ def load_map_data(maps_path: str) -> tuple[list[dict], list[dict]]:
     map_ids = {m["id"] for m in maps}
     seeds = [s for s in data.get("seeds", []) if isinstance(s, dict) and s.get("map") in map_ids and "id" in s]
     return maps, seeds
+
+
+# ---- Finding a pattern from what is visible in the game --------------------------------------------------------------------------------
+
+# The facts of a pattern that can be seen in the game, in the order they are shown in the "Find pattern" panel: (field, label).
+SEED_FIELDS: list[tuple[str, str]] = [
+    ("nightlord", "Nightlord"),
+    ("map", "Map"),
+    ("spawn", "Spawn point"),
+    ("event", "Special event"),
+    ("night1.boss", "Night 1 boss"),
+    ("night1.circle", "Night 1 circle"),
+    ("night2.boss", "Night 2 boss"),
+    ("night2.circle", "Night 2 circle"),
+]
+ANY = "Any"
+NONE_LABEL = "None"
+
+
+def seed_value(seed: dict, field: str) -> str:
+    """Value of a field of a seed ("night1.boss" looks inside the "night1" entry). Empty values are shown as "None"."""
+    value: object = seed
+    for part in field.split("."):
+        value = value.get(part, "") if isinstance(value, dict) else ""
+    return str(value).strip() or NONE_LABEL
+
+
+def filter_seeds(seeds: list[dict], criteria: dict[str, str]) -> list[dict]:
+    """Seeds that match every criterion; criteria with the value ANY (or missing) are ignored."""
+    return [s for s in seeds if all(value == ANY or seed_value(s, field) == value for field, value in criteria.items())]
+
+
+def options_for(seeds: list[dict], criteria: dict[str, str], field: str) -> list[str]:
+    """
+    Values the given field can still have, given all the OTHER criteria. Used to fill each dropdown of the "Find pattern" panel, so a
+    choice that would match no pattern is never offered.
+    """
+    others = {f: v for f, v in criteria.items() if f != field}
+    return sorted({seed_value(s, field) for s in filter_seeds(seeds, others)})
+
+
+# ---- Settings ---------------------------------------------------------------------------------------------------------------------------
+
+DEFAULT_HOTKEYS: dict[str, str] = {
+    "toggle_map": "<ctrl>+<alt>+m",
+    "zoom_in": "<ctrl>+<alt>+=",
+    "zoom_out": "<ctrl>+<alt>+-",
+    "fit": "<ctrl>+<alt>+0",
+    "pan_left": "<ctrl>+<alt>+<left>",
+    "pan_right": "<ctrl>+<alt>+<right>",
+    "pan_up": "<ctrl>+<alt>+<up>",
+    "pan_down": "<ctrl>+<alt>+<down>",
+    "next_pattern": "<ctrl>+<alt>+<page_down>",
+    "previous_pattern": "<ctrl>+<alt>+<page_up>",
+}
+
+
+def default_settings() -> dict:
+    return {"geometry": "900x700+40+40", "opacity": 90, "categories": {}, "criteria": {}, "seed": "", "hotkeys": dict(DEFAULT_HOTKEYS)}
+
+
+def load_settings(settings_path: str) -> dict:
+    """Saved settings merged over the defaults. A missing or damaged file gives the defaults."""
+    settings = default_settings()
+    try:
+        with open(settings_path, "r", encoding="utf-8") as file:
+            saved = load(file)
+    except (OSError, ValueError):
+        return settings
+    if isinstance(saved, dict):
+        for key, value in saved.items():
+            if key == "hotkeys" and isinstance(value, dict):
+                settings["hotkeys"].update({k: v for k, v in value.items() if isinstance(k, str) and isinstance(v, str)})
+            elif key in settings and isinstance(value, type(settings[key])):
+                settings[key] = value
+    return settings
+
+
+def save_settings(settings_path: str, settings: dict) -> None:
+    try:
+        with open(settings_path, "w", encoding="utf-8") as file:
+            dump(settings, file, indent=2)
+    except OSError:
+        pass  # Settings are a convenience, never a reason to fail

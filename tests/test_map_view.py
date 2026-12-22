@@ -58,3 +58,54 @@ def test_bundled_map_data_is_complete():
         for poi in seed["pois"]:
             assert -50 <= poi["x"] <= width + 50 and -50 <= poi["y"] <= height + 50
             assert not poi["label"].endswith(": empty")
+
+
+def test_filter_seeds_and_options_narrow_down():
+    from lib.map_view import ANY, NONE_LABEL, filter_seeds, options_for, seed_value
+
+    maps_path = os.path.join(os.path.dirname(__file__), "..", "resources", "maps")
+    _, seeds = load_map_data(maps_path)
+    assert len(filter_seeds(seeds, {})) == 320 and len(filter_seeds(seeds, {"nightlord": ANY})) == 320
+    gladius = filter_seeds(seeds, {"nightlord": "Gladius"})
+    assert len(gladius) == 40 and all(seed_value(s, "nightlord") == "Gladius" for s in gladius)
+    # Every choice offered by options_for leads to at least one pattern, and the offered choices shrink as criteria are added.
+    criteria = {"nightlord": "Gladius"}
+    spawns = options_for(seeds, criteria, "spawn")
+    assert spawns and all(filter_seeds(seeds, {**criteria, "spawn": s}) for s in spawns)
+    assert len(options_for(seeds, {}, "night1.boss")) >= len(options_for(seeds, criteria, "night1.boss"))
+    # The options of a field ignore the choice made in that same field, so the user can still change it.
+    assert options_for(seeds, {"nightlord": "Gladius"}, "nightlord") == options_for(seeds, {}, "nightlord")
+    assert seed_value({"event": ""}, "event") == NONE_LABEL and seed_value({"night1": {"boss": "X"}}, "night1.boss") == "X"
+
+
+def test_settings_roundtrip_and_damaged_files(tmp_path):
+    from lib.map_view import DEFAULT_HOTKEYS, default_settings, load_settings, save_settings
+
+    file = str(tmp_path / "s.json")
+    assert load_settings(file) == default_settings()
+    settings = default_settings()
+    settings.update({"opacity": 55, "seed": "042", "hotkeys": {"toggle_map": "<ctrl>+<alt>+j"}})
+    save_settings(file, settings)
+    loaded = load_settings(file)
+    assert loaded["opacity"] == 55 and loaded["seed"] == "042" and loaded["hotkeys"]["toggle_map"] == "<ctrl>+<alt>+j"
+    assert loaded["hotkeys"]["zoom_in"] == DEFAULT_HOTKEYS["zoom_in"]  # keys missing from the file keep their default
+    (tmp_path / "s.json").write_text('{"opacity": "not a number", "hotkeys": 5}')
+    assert load_settings(file) == default_settings()
+    (tmp_path / "s.json").write_text("{broken")
+    assert load_settings(file) == default_settings()
+
+
+def test_hotkey_actions_run_on_the_tk_thread():
+    from lib.hotkeys import HotkeyManager
+
+    class FakeRoot:
+        def after(self, delay, func):
+            pass
+
+    calls = []
+    manager = HotkeyManager(FakeRoot(), {"zoom_in": "<ctrl>+<alt>+=", "unknown": "<ctrl>+x"}, {"zoom_in": lambda: calls.append("zoom")})
+    assert list(manager.hotkeys) == ["<ctrl>+<alt>+="]  # bindings without an action are ignored
+    manager.hotkeys["<ctrl>+<alt>+="]()  # what the listener thread does when the keys are pressed
+    assert calls == []  # not run on the listener thread, only queued
+    manager._poll()  # what the Tk thread does regularly
+    assert calls == ["zoom"]

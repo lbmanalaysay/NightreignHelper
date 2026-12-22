@@ -1,0 +1,1 @@
+py -m PyInstaller --onefile --noconsole --icon=images/icon.ico --add-data "resources;resources" -n NightreignHelper main.py
