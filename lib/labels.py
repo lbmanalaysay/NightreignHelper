@@ -1,0 +1,149 @@
+"""
+Labels of the map overlay: shorter texts (3 levels), readable category colors and the Nightlord names.
+
+Levels: "full" (as in the data), "short" (what is there, recognizable) and "tiny" (as short as possible, e.g. "Wtchdgs" for Watchdogs).
+Anything can be changed with a `label_overrides.json` file: {"Erdtree Burial Watchdogs": {"short": "Watchdogs", "tiny": "Wtchdogs"}}.
+"""
+
+from json import load
+from re import sub
+
+LEVELS = ["full", "short", "tiny"]
+
+# Nightlord -> boss name, as listed on https://eldenring.wiki.gg/wiki/Nightlords
+NIGHTLORD_BOSS: dict[str, str] = {
+    "Gladius": "Tricephalos",
+    "Adel": "Gaping Jaw",
+    "Gnoster": "Sentient Pest",
+    "Maris": "Augur",
+    "Libra": "Equilibrious Beast",
+    "Fulghor": "Darkdrift Knight",
+    "Caligo": "Fissure in the Fog",
+    "Heolstor": "Night Aspect",
+}
+
+
+def nightlord_label(name: str, show_name: bool = True) -> str:
+    """'Tricephalos (Gladius)'. Unknown names are returned as they are."""
+    boss = NIGHTLORD_BOSS.get(name)
+    if boss is None:
+        return name
+    return f"{boss} ({name})" if show_name else boss
+
+
+# Colors of the categories. They are drawn with a dark outline, and all of them have a contrast of at least 7:1 against black.
+CATEGORY_COLORS: dict[str, str] = {
+    "spawn": "#3ddc84",
+    "castle": "#ffb02e",
+    "major_base": "#4db6ff",
+    "minor_base": "#6fe3d0",
+    "evergaol": "#d38bff",
+    "boss": "#ff6e66",
+    "field_boss": "#ff9fb2",
+    "rotted_woods": "#d2ad84",
+    "other": "#ffffff",
+}
+CATEGORY_NAMES: dict[str, str] = {
+    "spawn": "Spawn", "castle": "Castle", "major_base": "Major bases", "minor_base": "Minor bases", "evergaol": "Evergaols",
+    "boss": "Arena bosses", "field_boss": "Field bosses", "rotted_woods": "Rotted woods", "other": "Other",
+}
+
+
+def contrast_against_black(color: str) -> float:
+    def channel(c: int) -> float:
+        c = c / 255
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (int(color[i : i + 2], 16) for i in (1, 3, 5))
+    return (0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) + 0.05) / 0.05
+
+
+# What is there, in a short recognizable form. The words in front of " - " (Camp, Fort, Ruins...) are dropped first.
+SHORT: dict[str, str] = {
+    # castle / evergaols / bosses
+    "Banished Knights": "Banished Kn", "Crucible Knights": "Crucible Kn", "Trolls": "Trolls",
+    "Ancient Dragon": "Anc. Dragon", "Beastly Brigade": "Beastly", "Beastmen of Farum Azula": "Beastmen", "Bloodhound Knight": "Bloodhound",
+    "Crucible Knight with Spear": "Crucible Spear", "Crucible Knight with Sword": "Crucible Sword", "Dragonkin Soldier": "Dragonkin",
+    "Godskin Apostle": "Apostle", "Grave Warden Duelist": "Duelist", "Nox Warriors": "Nox", "Stoneskin Lords": "Stoneskin",
+    "Ancient Hero of Zamor": "Zamor Hero", "Bell Bearing Hunter": "BB Hunter", "Black Knife Assassin": "BK Assassin", "Grafted Scion": "Scion",
+    "Leonine Misbegotten": "Leonine", "Royal Revenant": "Revenant", "Ancestor Spirit": "Ancestor", "Black Blade Kindred": "BB Kindred",
+    "Death Rite Bird": "Death Bird", "Demi-Human Queen": "Demi Queen", "Draconic Tree Sentinel": "Drac. Sentinel", "Erdtree Avatar": "Avatar",
+    "Flying Dragon": "Fly Dragon", "Golden Hippopotamus": "Hippo", "Miranda Blossom": "Miranda", "Night's Cavalry": "Cavalry",
+    "Royal Carian Knight": "Carian Kn", "Tree Sentinel": "Sentinel", "Ulcerated Tree Spirit": "Ulcerated", "Putrid Ancestral Followers": "Putrid Anc.",
+    # major bases (after removing "Camp - ", "Fort - ", ...)
+    "Flame Chariots": "Chariots", "Frenzied Flame Troll": "Frenzy Troll", "Redmane Knights": "Redmane", "Royal Army Knights": "Royal Army",
+    "Abductor Virgin": "Abductor", "Guardian Golem": "Golem", "Lordsworn Captain": "Lordsworn", "Mausoleum Knight": "Mausoleum",
+    "Oracle Envoys": "Envoys", "Albinauric Archers": "Alb. Archers", "Ancient Heroes of Zamor": "Zamor Heroes", "Depraved Perfumer": "Dep. Perfumer",
+    "Erdtree Burial Watchdogs": "Watchdogs", "Sanguine Noble": "Sanguine",
+    # minor bases
+    "Artist's Shack": "Artist", "Minor Erdtree": "Mini Erdtree", "Summonwater Approach": "Summonwater", "Northeast Mistwood": "NE Mistwood",
+    "Northwest Mistwood": "NW Mistwood", "Northeast Stormhill": "NE Stormhill", "Northwest Stormhill": "NW Stormhill", "South Lake": "S Lake",
+    "South Mistwood": "S Mistwood", "West Mistwood": "W Mistwood",
+    "Caravans": "Caravan", "Caravans and Nobles": "Caravan", "Dogs and Soldiers": "Dogs+Soldiers", "Nobles and Soldiers": "Nobles",
+    "Rats and Demi-Humans": "Rats", "Wandering Nobles": "Nobles", "Foot Soldiers": "Soldiers",
+}
+# Even shorter forms of the most common ones. Anything else is shortened by `tiny_word`.
+TINY: dict[str, str] = {
+    "Sorcerer's Rise": "Rise", "Hard Rise": "Rise+", "Caravan": "Carvn", "BB Hunter": "BBH", "BK Assassin": "BKA", "BB Kindred": "BBK",
+    "Zamor Hero": "Zamor", "Zamor Heroes": "Zamor", "Banished Kn": "Banish", "Crucible Kn": "Crucbl", "Crucible Spear": "CrcSpr",
+    "Crucible Sword": "CrcSwd", "Drac. Sentinel": "DrSent", "Event": "Ev",
+}
+_FILLER = {"of", "the", "and", "with"}
+
+
+def tiny_word(word: str) -> str:
+    """'Watchdogs' -> 'Wtchdgs': first letter, then only the consonants. Short words stay as they are."""
+    if len(word) <= 5 or not word.isalpha():
+        return word
+    return word[0] + sub(r"[aeiouAEIOU]", "", word[1:])
+
+
+def split_value(poi_label: str) -> str:
+    """The data has labels like 'Location: value'; the overlay only needs the value."""
+    return poi_label.split(": ", 1)[1] if ": " in poi_label else poi_label
+
+
+def load_overrides(overrides_path: str) -> dict:
+    try:
+        with open(overrides_path, "r", encoding="utf-8") as file:
+            data = load(file)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def poi_text(category: str, poi_label: str, level: str = "short", overrides: dict | None = None) -> str:
+    """The text shown next to a dot. `poi_label` is the label of the data ('Location: value')."""
+    value = split_value(poi_label)
+    if category == "spawn":
+        return "Spawn" if level != "full" else f"Spawn: {value.removeprefix('Spawn: ')}"
+    if level == "full":
+        return value
+    kind, _, detail = value.partition(" - ")
+    detail = detail or kind
+    for key in (value, detail):  # an override can be written with the full value or with its detail ("Watchdogs" in "Ruins - Watchdogs")
+        if overrides and key in overrides and level in overrides[key]:
+            return overrides[key][level]
+
+    prefix = ""
+    if kind == "Map Event":
+        prefix, body = "Event", SHORT.get(detail, detail)
+    elif kind == "Church":
+        prefix, body = "Church", "" if detail == "Normal" else SHORT.get(detail, detail)
+    elif kind.endswith("Sorcerer's Rise"):
+        body = "Hard Rise" if kind.startswith("Difficult") else "Sorcerer's Rise"
+    elif kind == "Township":
+        body = "Township"
+    else:
+        body = SHORT.get(detail, detail)
+    if level == "tiny":
+        if body in TINY:
+            body = TINY[body]
+        else:
+            words = [w for w in body.replace("+", " ").split() if w.lower() not in _FILLER]
+            body = " ".join(TINY.get(w, tiny_word(w)) for w in words)
+        prefix = {"Event": "Ev"}.get(prefix, prefix)
+    text = f"{prefix}: {body}" if prefix and body else (prefix or body)
+    if overrides and text in overrides and level in overrides[text]:
+        return overrides[text][level]
+    return text

@@ -7,3 +7,4 @@ textdistance
 ImageHash
 pyinstaller
 requests
+PySide6
