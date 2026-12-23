@@ -10,7 +10,7 @@ from shutil import rmtree, move
 from datetime import datetime
 from PIL import Image, ImageGrab
 from pytesseract import pytesseract
-from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStructuringElement, COLOR_BGR2GRAY, COLOR_RGB2GRAY, THRESH_BINARY_INV, INTER_AREA, MORPH_TOPHAT, MORPH_RECT
+from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStructuringElement, COLOR_BGR2GRAY, COLOR_RGB2BGR, THRESH_BINARY_INV, INTER_AREA, MORPH_TOPHAT, MORPH_RECT
 from inspect import getfullargspec
 from typing import Any, Callable
 from functools import lru_cache
@@ -618,9 +618,9 @@ class PanelHost:
     quit = staticmethod(lambda: quit_app())
 
 
-def grab_gray_region(bbox: tuple[int, int, int, int]) -> ndarray:
-    """Grayscale picture of a part of the screen, for the map tracking (a small grab is much cheaper than the whole screen)."""
-    return cvtColor(array(ImageGrab.grab(bbox=bbox)), COLOR_RGB2GRAY)
+def grab_bgr_region(bbox: tuple[int, int, int, int]) -> ndarray:
+    """Picture (BGR) of a part of the screen, for the map tracking (a small grab is much cheaper than the whole screen)."""
+    return cvtColor(array(ImageGrab.grab(bbox=bbox)), COLOR_RGB2BGR)
 
 
 def create_new_control_panel():
@@ -639,7 +639,7 @@ def create_new_control_panel():
         enable_disable_button = character_detection_button = advanced_mode_button = debug_mode_button = detailed_scaling_button = proxy
         control_panel = ControlPanel(PanelHost(), map_feature)
         control_panel.show()
-        map_feature.start(grab_gray_region)
+        map_feature.start(grab_bgr_region)
         map_feature.start_inputs()
         return control_panel
     except Exception as e:

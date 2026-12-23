@@ -148,6 +148,8 @@ def default_settings() -> dict:
         "font_size": 11,
         "colors": {},
         "preset": "balanced",
+        "auto_identify": True,  # recognize map, Nightlord and spawn point from the game screen
+        "auto_overlay": True,  # and turn the overlay on once the pattern is known
         "calibration": {},  # manual alignment per screen size: {"1920x1080": {"scale":..,"x":..,"y":..}}
         "criteria_map": "",
     }

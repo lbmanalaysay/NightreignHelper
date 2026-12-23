@@ -204,6 +204,8 @@ class ControlPanel(QWidget):
         section.add(self.overlay_switch)
         self.toggles: dict[str, ToggleRow] = {}
         for key, text, hint in (
+            ("auto_identify", "Recognize the pattern automatically", "Reads the map, Nightlord and spawn point from the game"),
+            ("auto_overlay", "Turn the overlay on by itself", "Once the pattern is known (3 or fewer left)"),
             ("auto_show", "Show only when the map is open", "Hides itself when you leave the map tab"),
             ("follow_game_map", "Follow the game's zoom and scrolling", "Matches the in-game map automatically"),
             ("show_labels", "Labels", "Names next to the dots"),

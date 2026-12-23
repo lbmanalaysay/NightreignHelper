@@ -7,7 +7,7 @@ from os import path
 
 import cv2
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
 from lib.labels import CATEGORY_COLORS, nightlord_label, poi_text
@@ -24,6 +24,15 @@ def load_map_image(maps_path: str, map_id: str) -> QImage | None:
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     height, width = image.shape[:2]
     return QImage(image.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
+
+
+def load_icon(file_path: str) -> QIcon | None:
+    image = cv2.imread(file_path, cv2.IMREAD_UNCHANGED)
+    if image is None or image.ndim != 3 or image.shape[2] != 4:
+        return None
+    rgba = cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA)
+    height, width = rgba.shape[:2]
+    return QIcon(QPixmap.fromImage(QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888).copy()))
 
 
 class MapCanvas(QWidget):
@@ -101,6 +110,7 @@ class PatternPicker(QWidget):
     def __init__(self, feature):
         super().__init__()
         self.feature = feature
+        self.icons: dict = {}
         self.setWindowTitle("Find pattern")
         self.setStyleSheet(STYLE)
         self.resize(1040, 640)
@@ -170,6 +180,14 @@ class PatternPicker(QWidget):
         event.ignore()  # the window is reused
 
     # ---- actions -------------------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def display(field: str, value: str) -> str:
+        if field == "map":
+            return value.replace("_", " ").title()
+        if field == "nightlord":
+            return nightlord_label(value)  # "Tricephalos (Gladius)"
+        return value
+
     def criterion_chosen(self, field: str) -> None:
         self.feature.set_criterion(field, self.combos[field].currentData() or ANY)
 
@@ -215,7 +233,13 @@ class PatternPicker(QWidget):
             combo.clear()
             combo.addItem("Any", ANY)
             for value in options_for(f.seeds, criteria, field):
-                combo.addItem(value.replace("_", " ").title() if field == "map" else value, value)
+                combo.addItem(self.display(field, value), value)
+                if field == "nightlord":
+                    icon = self.icons.get(value)
+                    if icon is None:
+                        icon = self.icons[value] = load_icon(path.join(path.dirname(f.maps_path), "icons", "nightlords", f"{value}.webp"))
+                    if icon:
+                        combo.setItemIcon(combo.count() - 1, icon)
             index = combo.findData(criteria.get(field, ANY))
             combo.setCurrentIndex(max(0, index))
             combo.blockSignals(False)
