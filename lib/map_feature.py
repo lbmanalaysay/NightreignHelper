@@ -136,6 +136,14 @@ class MapFeature:
         self.settings[key] = value
         if key == "preset":
             self.tracker.set_preset(value)
+        if key == "map_override":
+            # A chosen map type is also the map filter of the patterns; "automatic" leaves the filter to the recognition.
+            if value:
+                self.settings["criteria"]["map"] = value
+            else:
+                self.settings["criteria"].pop("map", None)
+            self.index = 0
+            self._auto_key = ()
         self._apply()
         for listener in self.listeners:
             listener()
@@ -300,7 +308,7 @@ class MapFeature:
                 width, height = self.screen_size
                 x0, y0, x1, y1 = self.tracker.panel_rect(width, height)
                 bgr = self._grab((x0, y0, x1, y1))
-                placement = self.tracker.track(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (x0, y0))
+                placement = self.tracker.track(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (x0, y0), self.settings["map_override"] or None)
                 self._auto_step(placement, bgr, (x0, y0))
                 with self._lock:
                     if placement is not None:

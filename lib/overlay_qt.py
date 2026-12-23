@@ -45,8 +45,29 @@ def category_shown(options: OverlayOptions, category: str) -> bool:
     return bool(options.categories.get(category, True))
 
 
+CATEGORY_PRIORITY = ["spawn", "boss", "field_boss", "evergaol", "castle", "major_base", "minor_base", "rotted_woods", "other"]
+
+
+def _label_positions(dot_x: float, dot_y: float, radius: float, width: float, height: float, gap: float):
+    """Places to try for a label, nearest first: right, left, above, below, the four corners, then the same one step further away."""
+    for step in (0, 1, 2):
+        d = radius + gap + step * (height * 0.9)
+        yield dot_x + d, dot_y - height / 2, step  # right
+        yield dot_x - d - width, dot_y - height / 2, step  # left
+        yield dot_x - width / 2, dot_y - d - height, step  # above
+        yield dot_x - width / 2, dot_y + d, step  # below
+        yield dot_x + d * 0.75, dot_y - d * 0.75 - height, step  # upper right
+        yield dot_x - d * 0.75 - width, dot_y - d * 0.75 - height, step  # upper left
+        yield dot_x + d * 0.75, dot_y + d * 0.75, step  # lower right
+        yield dot_x - d * 0.75 - width, dot_y + d * 0.75, step  # lower left
+
+
 def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: float, options: OverlayOptions, screen_height: int) -> int:
-    """Draws all dots and labels. Returns how many labels were drawn. Labels that would cover another label are skipped."""
+    """
+    Draws all dots, then the labels. Every label looks for a free place around its dot (right, left, above, below, the corners, then further
+    away with a thin line to its dot), so that labels do not cover each other or other dots; a label is only left out if nothing is free.
+    Important places (spawn, bosses) choose first. Returns how many labels were drawn.
+    """
     unit = screen_height / BASE_UNIT_HEIGHT
     radius = options.dot_size * unit
     font = QFont("Segoe UI", 1)
@@ -57,8 +78,8 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
     painter.setOpacity(options.opacity)
+    shown = []  # (poi, screen x, screen y, color)
     placed: list[QRectF] = []
-    drawn = 0
     for poi in pois:
         category = poi.get("category", "other")
         if not category_shown(options, category):
@@ -68,18 +89,38 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
         painter.setPen(QPen(QColor(0, 0, 0, 230), max(1.5, 1.8 * unit)))
         painter.setBrush(color)
         painter.drawEllipse(QPointF(sx, sy), radius, radius)
-        if not options.show_labels:
+        placed.append(QRectF(sx - radius - 1, sy - radius - 1, 2 * radius + 2, 2 * radius + 2))  # labels stay off the dots
+        shown.append((poi, sx, sy, color))
+    if not options.show_labels:
+        return 0
+    rank = {name: i for i, name in enumerate(CATEGORY_PRIORITY)}
+    shown.sort(key=lambda item: rank.get(item[0].get("category", "other"), len(rank)))
+    gap = 3 * unit
+    drawn = 0
+    for poi, sx, sy, color in shown:
+        category = poi.get("category", "other")
+        levels = [options.label_level] + (["short"] if options.label_level == "full" else [])
+        chosen = None
+        for level in levels:  # a long label that fits nowhere falls back to the short one
+            text = poi_text(category, poi.get("label", ""), level, options.overrides)
+            if not text:
+                break
+            width, height = metrics.horizontalAdvance(text), metrics.height()
+            for lx, ly, step in _label_positions(sx, sy, radius, width, height, gap):
+                rect = QRectF(lx, ly, width, height)
+                if not any(rect.intersects(other) for other in placed):
+                    chosen = (text, rect, step)
+                    break
+            if chosen:
+                break
+        if not chosen:
             continue
-        text = poi_text(category, poi.get("label", ""), options.label_level, options.overrides)
-        if not text:
-            continue
-        width, height = metrics.horizontalAdvance(text), metrics.height()
-        rect = QRectF(sx + radius + 3 * unit, sy - height / 2, width, height)
-        if any(rect.intersects(other) for other in placed):
-            rect.moveLeft(sx - radius - 3 * unit - width)  # try the left side
-            if any(rect.intersects(other) for other in placed):
-                continue
+        text, rect, step = chosen
         placed.append(rect.adjusted(-2, -1, 2, 1))
+        if step:  # a thin line from the dot to a label that had to move away
+            nearest = QPointF(min(max(sx, rect.left()), rect.right()), min(max(sy, rect.top()), rect.bottom()))
+            painter.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 170), max(1.0, 1.2 * unit)))
+            painter.drawLine(QPointF(sx, sy), nearest)
         path = QPainterPath()
         path.addText(rect.left(), rect.top() + metrics.ascent(), font, text)
         painter.setPen(QPen(QColor(0, 0, 0, 235), max(2.5, 3.0 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))

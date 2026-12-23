@@ -83,6 +83,7 @@ control_character_frame: Frame | None = None
 control_character_menu: OptionMenu | None = None
 
 current_menu_state: str = MENU_STATE_DEFAULT
+menu_override_until: float = 0.0  # while time() is below this, a menu state found from the armament name is not reset by the title detection
 current_menu_state_lock: Lock = Lock()
 current_character_id: int = 0
 current_character_id_lock: Lock = Lock()
@@ -970,11 +971,11 @@ def run_ocr_with_fallback(eff_detection_id: str, cropped: ndarray, img_for_ocr: 
     return text, False
 
 
-def detect_text(detection_id: str, is_valid: Callable[[str], bool] | None = None) -> tuple[int, str]:
+def detect_text(detection_id: str, is_valid: Callable[[str], bool] | None = None, force_eff_id: str | None = None) -> tuple[int, str]:
     global previous_armament_img, previous_armament_name, last_armament_pixel_set, last_replace_armament_pixel_set, previous_replace_armament_img, previous_replace_armament_name, current_menu_state, current_menu_state_lock, pixelset_cache, screen_width_real, screen_height_real, previous_imgs_lock, previous_matches_lock, last_pixelsets_lock, previous_imgs, previous_matches, last_pixelsets, DEBUG_WINDOW
 
     # Get a more specific detection ID if necessary, for example, due to the current menu state.
-    eff_detection_id = get_eff_detection_id(detection_id)
+    eff_detection_id = force_eff_id or get_eff_detection_id(detection_id)
     if eff_detection_id is None:
         return (TEXT_ORIGIN_NONE, "")
 
@@ -1084,6 +1085,8 @@ def detect_menu(detection_id: str) -> None:
     with current_menu_state_lock:
         if match == current_menu_state:
             return
+        if match == MENU_STATE_DEFAULT and time() < menu_override_until:
+            return  # the state was found from an item name a moment ago; the title could not be read, so do not undo it
         DEBUG_WINDOW.found_match(detection_id, text_origin, text, match_result, match)
         current_menu_state = match
         if match != MENU_STATE_DEFAULT:  # Do not learn pixelset for the default menu state (which represents the absence of a menu)
@@ -1111,6 +1114,35 @@ def detect_character(detection_id: str) -> None:
             learn_pixelset(detection_id, text_origin, match_result, match, lambda x: x["name"])
 
 
+def refresh_menu_override() -> None:
+    """While the menu state was found from an armament name (not from the title), keep it for a few seconds after each new match."""
+    global menu_override_until
+    if time() < menu_override_until:
+        menu_override_until = time() + MENU_OVERRIDE_SECONDS
+
+
+def detect_in_other_menus(is_known_name: Callable[[str], bool], grabbable_specs: list) -> tuple[int, Any]:
+    """
+    The title of the menu is how the program knows where the name of the item is (Dormant Power and the shop show it elsewhere).
+    If the title could not be read, nothing is found in the usual place; so the other places are tried too, and the menu state is
+    corrected when an item name is found there.
+    """
+    global current_menu_state, menu_override_until
+    with current_menu_state_lock:
+        if current_menu_state != MENU_STATE_DEFAULT:
+            return NO_MATCH, None
+    for alt_id, alt_state in ((ARMAMENT_DETECTION_BOSS_DROP, MENU_STATE_DORMANT_POWER), (ARMAMENT_DETECTION_SHOP, MENU_STATE_SHOP)):
+        text_origin, text = detect_text(ARMAMENT_DETECTION_DEFAULT, is_known_name, force_eff_id=alt_id)
+        result, spec = find_match(alt_id, selected_language, text_origin, text, grabbable_specs, lambda grabbable_spec: grabbable_spec["name"])
+        if result != NO_MATCH:
+            with current_menu_state_lock:
+                current_menu_state = alt_state
+                menu_override_until = time() + MENU_OVERRIDE_SECONDS
+            DEBUG_WINDOW.found_match(MENU_DETECTION, text_origin, alt_state, PERFECT_MATCH, alt_state)
+            return result, spec
+    return NO_MATCH, None
+
+
 def detect_armament(detection_id: str) -> None:
     character_spec: dict | None = get_current_character_spec()
     if character_spec is None:
@@ -1127,6 +1159,10 @@ def detect_armament(detection_id: str) -> None:
         match_result, match_spec = find_match(
             detection_id, selected_language, text_origin, text, get_all_grabbable_specs(), lambda grabbable_spec: grabbable_spec["name"]
         )
+        if match_result == NO_MATCH and detection_id == ARMAMENT_DETECTION_DEFAULT:
+            match_result, match_spec = detect_in_other_menus(is_known_name, grabbable_specs)
+    if match_result != NO_MATCH:
+        refresh_menu_override()
     if match_result == NO_MATCH:
         update_armament_feedback_labels_general(detection_id)
         return

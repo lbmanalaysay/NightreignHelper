@@ -11,6 +11,7 @@ from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
 from lib.ui_widgets import ACCENT, STYLE, Section, SliderRow, ToggleRow, muted
 
+MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo"}
 LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
 PRESET_NAMES = {"low": "Low  (lightest)", "balanced": "Balanced", "full": "Full  (most responsive)"}
 
@@ -232,6 +233,13 @@ class ControlPanel(QWidget):
         self.nudge_holder.setLayout(nudge)
         section.add(self.nudge_holder)
         grid = QGridLayout()
+        grid.addWidget(QLabel("Map type"), 2, 0)
+        self.map_combo = QComboBox()
+        self.map_combo.addItem("Automatic", "")
+        for map_id in ("default", "mountaintop", "crater", "rotted_woods", "noklateo"):
+            self.map_combo.addItem(MAP_NAMES[map_id], map_id)
+        self.map_combo.activated.connect(lambda _i: f.set_option("map_override", self.map_combo.currentData()))
+        grid.addWidget(self.map_combo, 2, 1)
         grid.addWidget(QLabel("Label length"), 0, 0)
         self.level_combo = QComboBox()
         for level in LEVELS:
@@ -337,6 +345,7 @@ class ControlPanel(QWidget):
         self.edit_switch.set_value(f.edit_mode)
         self.nudge_holder.setVisible(f.edit_mode)
         self.level_combo.setCurrentIndex(max(0, self.level_combo.findData(s["label_level"])))
+        self.map_combo.setCurrentIndex(max(0, self.map_combo.findData(s["map_override"])))
         self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(s["preset"])))
         for key, slider in self.sliders.items():
             slider.set_value(int(s[key]))

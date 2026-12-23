@@ -129,8 +129,13 @@ class MapTracker:
             self.last = best
         return best
 
-    def track(self, gray: np.ndarray, origin: tuple[int, int] | None = None) -> MapPlacement | None:
-        """Follows the map once it has been found: only the known variant is tried, and if that fails all of them are (the map changed)."""
+    def track(self, gray: np.ndarray, origin: tuple[int, int] | None = None, only: str | None = None) -> MapPlacement | None:
+        """
+        Follows the map once it has been found: only the known variant is tried, and if that fails all of them are (the map changed).
+        With `only` (the player chose the map type) just that map is tried, which is faster and cannot pick a wrong one.
+        """
+        if only in VARIANTS:
+            return self.locate(gray, [only], origin)
         if self.last is not None:
             placement = self.locate(gray, [self.last.variant], origin)
             if placement is not None:

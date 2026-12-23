@@ -6,12 +6,13 @@ Highlighted rings are the places where the remaining patterns differ the most, s
 from os import path
 
 import cv2
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
 from lib.labels import CATEGORY_COLORS, nightlord_label, poi_text
 from lib.map_view import ANY, NOTHING, POI_RADIUS, SEED_FIELDS, apply_constraints, filter_seeds, informative_places, labels_at, options_for
+from lib.poi_icons import PoiIcons
 from lib.ui_widgets import ACCENT, BG, STYLE, muted
 
 MAP_SIZE = 1536
@@ -33,6 +34,21 @@ def load_icon(file_path: str) -> QIcon | None:
     rgba = cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA)
     height, width = rgba.shape[:2]
     return QIcon(QPixmap.fromImage(QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888).copy()))
+
+
+def circle_icon(color: str, ring: bool = False) -> QIcon:
+    pixmap = QPixmap(28, 28)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QPen(QColor(color), 3 if ring else 1))
+    painter.setBrush(Qt.BrushStyle.NoBrush if ring else QColor(color))
+    painter.drawEllipse(5, 5, 18, 18)
+    painter.end()
+    return QIcon(pixmap)
+
+
+FIELDS_SHOWN = ("map", "nightlord", "spawn")  # what the game shows at the start; events and night bosses only happen later
 
 
 class MapCanvas(QWidget):
@@ -71,13 +87,13 @@ class MapCanvas(QWidget):
         x, y = self._to_map(event.position())
         if not (0 <= x <= MAP_SIZE and 0 <= y <= MAP_SIZE):
             return
-        # snap to the nearest known place (any point of the remaining patterns) when the click is close to one
-        best = min(self.places, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2, default=None)
+        # Only the circled places can be chosen: those are where the remaining patterns differ
+        choices = [p for p in self.places if p[2] > 1]
+        best = min(choices, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2, default=None)
         if best is not None and (best[0] - x) ** 2 + (best[1] - y) ** 2 < (POI_RADIUS * 2.2) ** 2:
-            x, y = best[0], best[1]
-        self.selected = (x, y)
-        self.on_place(x, y)
-        self.update()
+            self.selected = (best[0], best[1])
+            self.on_place(best[0], best[1])
+            self.update()
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -94,8 +110,12 @@ class MapCanvas(QWidget):
         for x, y, count in self.places:
             if count > 1:
                 painter.setPen(QPen(QColor(79, 209, 197, 230), 2))
-                painter.setBrush(QColor(79, 209, 197, 60))
-                painter.drawEllipse(self._to_screen(x, y), 7 + count * 1.2, 7 + count * 1.2)
+                painter.setBrush(QColor(79, 209, 197, 35))
+                painter.drawEllipse(self._to_screen(x, y), 8 + min(count, 6) * 0.8, 8 + min(count, 6) * 0.8)
+            else:  # the same in every remaining pattern: nothing to choose here
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(255, 255, 255, 90))
+                painter.drawEllipse(self._to_screen(x, y), 3, 3)
         for c in self.feature.constraints:
             painter.setPen(QPen(QColor("#ffffff"), 2))
             painter.setBrush(QColor(61, 220, 132, 230))
@@ -111,6 +131,8 @@ class PatternPicker(QWidget):
         super().__init__()
         self.feature = feature
         self.icons: dict = {}
+        self.poi_icons = PoiIcons(feature.maps_path)
+        self.building_icons: dict = {}
         self.setWindowTitle("Find pattern")
         self.setStyleSheet(STYLE)
         self.resize(1040, 640)
@@ -123,7 +145,7 @@ class PatternPicker(QWidget):
         self.combos: dict[str, QComboBox] = {}
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
-        for row, (field, title) in enumerate(SEED_FIELDS):
+        for row, (field, title) in enumerate([f for f in SEED_FIELDS if f[0] in FIELDS_SHOWN]):
             grid.addWidget(QLabel(title), row, 0)
             combo = QComboBox()
             combo.activated.connect(lambda _i, f=field: self.criterion_chosen(f))
@@ -134,9 +156,10 @@ class PatternPicker(QWidget):
         self.detected_button.clicked.connect(self.use_detected)
         side.addWidget(self.detected_button)
         side.addWidget(muted(QLabel("2. Click a place on the map, then pick what you see there:")))
-        self.choices = QListWidget()
-        self.choices.setMaximumHeight(130)
-        self.choices.itemClicked.connect(self.choice_clicked)
+        self.choices = QComboBox()
+        self.choices.setIconSize(QSize(28, 28))
+        self.choices.setMaxVisibleItems(24)
+        self.choices.activated.connect(self.choice_chosen)
         side.addWidget(self.choices)
         side.addWidget(muted(QLabel("Your answers (click to remove):")))
         self.answers = QListWidget()
@@ -201,20 +224,41 @@ class PatternPicker(QWidget):
         self.fill_choices()
 
     def fill_choices(self) -> None:
+        self.choices.blockSignals(True)
         self.choices.clear()
         if not self.selected_place:
+            self.choices.addItem("Click a circled place on the map…", None)
+            self.choices.blockSignals(False)
             return
         x, y = self.selected_place
-        others = [c for c in self.feature.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 > POI_RADIUS**2]
-        base = apply_constraints(filter_seeds(self.feature.seeds, self.feature.criteria), others)
+        f = self.feature
+        others = [c for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 > POI_RADIUS**2]
+        base = apply_constraints(filter_seeds(f.seeds, f.criteria), others)
+        self.choices.addItem("What do you see here?", None)
+        current = next((c.get("label") for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 <= POI_RADIUS**2), None)
         for label, count in labels_at(base, x, y):
-            item = QListWidgetItem(f"{label}   ({count})")
-            item.setData(Qt.ItemDataRole.UserRole, label)
-            self.choices.addItem(item)
+            self.choices.addItem(self.label_icon(base, x, y, label), f"{label}   ({count})", label)
+            if label == current:
+                self.choices.setCurrentIndex(self.choices.count() - 1)
+        self.choices.blockSignals(False)
 
-    def choice_clicked(self, item) -> None:
-        if self.selected_place:
-            self.feature.add_constraint(*self.selected_place, item.data(Qt.ItemDataRole.UserRole))
+    def label_icon(self, seeds: list[dict], x: float, y: float, label: str) -> QIcon:
+        """The building icon of the game for this label (castle, church...), or a dot in the color of its category."""
+        if label == NOTHING:
+            return circle_icon("#8a93a6", ring=True)
+        name = self.poi_icons.icon_for_label(seeds, x, y, label)
+        if name:
+            if name not in self.building_icons:
+                self.building_icons[name] = load_icon(self.poi_icons.icon_file(name))
+            if self.building_icons[name]:
+                return self.building_icons[name]
+        category = next((p.get("category", "other") for s in seeds for p in s.get("pois", []) if p.get("label") == label and (p["x"] - x) ** 2 + (p["y"] - y) ** 2 <= POI_RADIUS**2), "other")
+        return circle_icon(CATEGORY_COLORS.get(category, "#ffffff"))
+
+    def choice_chosen(self, _index: int) -> None:
+        label = self.choices.currentData()
+        if self.selected_place and label is not None:
+            self.feature.add_constraint(*self.selected_place, label)
 
     def show_overlay(self) -> None:
         if not self.feature.settings["overlay_enabled"]:
@@ -250,7 +294,7 @@ class PatternPicker(QWidget):
             maps = {s["map"] for s in found}
             map_id = next(iter(maps)) if len(maps) == 1 else ""
         self.canvas.set_map(map_id if map_id != ANY else "")
-        self.canvas.places = informative_places(found) if map_id and len(found) > 1 else []
+        self.canvas.places = informative_places(found, 500) if map_id and len(found) > 1 else []
         self.fill_choices()
         self.answers.clear()
         for c in f.constraints:
