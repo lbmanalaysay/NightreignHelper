@@ -22,6 +22,10 @@ class PoiIcons:
             pass  # without the table the interface simply shows no icons
         self.icons_dir = path.join(path.dirname(maps_path), "icons", "buildings")
 
+    def slot_to_map(self, slot: str) -> tuple[float, float]:
+        cx, cy = self.coords[slot]
+        return cx * SLOT_SCALE[0] + SLOT_OFFSET[0], cy * SLOT_SCALE[1] + SLOT_OFFSET[1]
+
     def icon_name(self, seed: dict, x: float, y: float) -> str | None:
         """Icon of the building of this pattern nearest to (x, y) on the map, or None when there is none close enough."""
         slots = self.seeds.get(str(seed.get("id")), {})

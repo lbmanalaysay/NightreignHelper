@@ -147,3 +147,26 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
     if overrides and text in overrides and level in overrides[text]:
         return overrides[text][level]
     return text
+
+
+BUILDING_TYPES = ("Great Church", "Church", "Fort", "Camp", "Ruins", "Township", "Sorcerer's Rise")  # places that have a building icon on the map
+
+
+def building_type(label: str) -> str:
+    """"Lake: Church - Normal" -> "Church"; "" when the label is not a building with an icon (small camps, bosses, map events)."""
+    body = label.split(": ", 1)[-1]
+    kind = body.split(" - ", 1)[0].strip()
+    return kind if kind in BUILDING_TYPES else ""
+
+
+def simple_poi(label: str) -> str:
+    """
+    The label as the player recognizes it from the icon, without the region name: "Lake: Church - Normal" -> "Church",
+    "Minor Erdtree: Fort - Crystalians" -> "Fort - Crystalians", "Below Summonwater Hawk: Sorcerer's Rise - Above Door" -> "Sorcerer's Rise".
+    Buildings whose detail only says where something is (Normal, Above Door, Township) lose the detail; the ones with a boss keep it.
+    """
+    body = label.split(": ", 1)[-1] if building_type(label) else label
+    kind, _, detail = body.partition(" - ")
+    if building_type(label) and (not detail or detail in ("Normal", "Township") or kind in ("Church", "Sorcerer's Rise", "Township")):
+        return kind.strip()
+    return body.strip()

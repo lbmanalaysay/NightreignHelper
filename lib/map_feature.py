@@ -3,7 +3,8 @@ The map feature: patterns, settings, overlay window, tracking of the game's map,
 The control panel and the pattern window only call this class, so all the rules live here (and can be tested without a window).
 """
 
-from os import path
+from os import listdir, makedirs, path, remove
+from time import strftime
 from threading import Lock, Thread, Event
 from time import perf_counter, sleep
 from typing import Callable
@@ -11,7 +12,8 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from lib.auto_detect import PORTRAIT_REGION, NightlordMatcher, pick_spawn, scaled_region, spawn_evidence
+from lib.auto_detect import PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
+from lib.poi_icons import PoiIcons
 from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, load_overrides, nightlord_label
 from lib.map_tracker import PERFORMANCE_PRESETS, MapPlacement, MapTracker
 from lib.map_view import (
@@ -36,6 +38,7 @@ ACTIONS = {
     "toggle_labels": "Labels on / off",
     "cycle_label_level": "Label length",
     "toggle_edit": "Edit alignment",
+    "retry_detect": "Recognize again",
 }
 
 
@@ -62,17 +65,26 @@ class MapFeature:
         self.listeners: list[Callable[[], None]] = []  # called (on the Tk thread) when something the panel shows has changed
         self.last_error = ""
         self.matcher: NightlordMatcher | None = None
+        self.poi_icons = PoiIcons(maps_path)
+        self.scorer = IconScorer(self.poi_icons)
+        self.data_path = data_path
+        self.auto_state = "idle"  # idle (map not open), looking, found, unclear
+        self.auto_details: list[str] = []  # what each recognition step found, for the panel and the log
+        self._auto_blocked = False  # the player turned the overlay off: recognition does not turn it on again until the map is reopened
+        self._retry = False
+        self._last_frame: tuple | None = None  # (bgr, origin, placement) kept for the debug snapshot
         self.auto_info = ""  # what was recognized, shown in the panel
         self._auto_pending: dict | None = None
         self._auto_key: tuple = ()
         self._auto_session_tries = 0
         self._auto_best_fields = 0
         self._was_found = False
+        self._shown_state = ""
 
     # ---- patterns ------------------------------------------------------------------------------------------------------------------
     @property
     def criteria(self) -> dict[str, str]:
-        return {k: v for k, v in self.settings["criteria"].items() if isinstance(v, str)}
+        return {k: v for k, v in self.settings["criteria"].items() if isinstance(v, str) and k != "seed_id"}
 
     @property
     def constraints(self) -> list[dict]:
@@ -80,7 +92,13 @@ class MapFeature:
 
     def candidates(self) -> list[dict]:
         found = apply_constraints(filter_seeds(self.seeds, self.criteria), self.constraints)
+        pinned = self.settings["criteria"].get("seed_id")
+        if pinned:
+            found = [seed for seed in found if seed["id"] == pinned] or found
         return found
+
+    def unpin(self) -> None:
+        self.settings["criteria"].pop("seed_id", None)
 
     def current_seed(self) -> dict | None:
         found = self.candidates()
@@ -89,7 +107,24 @@ class MapFeature:
         return found[self.index % len(found)]
 
     def can_show(self) -> bool:
-        return 0 < len(self.candidates()) <= MAX_PATTERNS_FOR_OVERLAY
+        return bool(self.display_pois())
+
+    def display_map(self) -> str:
+        maps = {s["map"] for s in self.candidates()}
+        return next(iter(maps)) if len(maps) == 1 else ""
+
+    def display_pois(self) -> list[dict]:
+        """
+        What the overlay draws: all points of the pattern when it is known (or of the selected one when there are up to 3 left); with
+        more patterns left, only the points that all of them have, which are correct whatever the pattern turns out to be.
+        """
+        found = self.candidates()
+        if not found:
+            return []
+        if len(found) <= MAX_PATTERNS_FOR_OVERLAY:
+            return found[self.index % len(found)]["pois"]
+        first, rest = found[0]["pois"], found[1:]
+        return [p for p in first if all(any((q["x"] - p["x"]) ** 2 + (q["y"] - p["y"]) ** 2 < 36 and q.get("label") == p.get("label") for q in s["pois"]) for s in rest)]
 
     def seed_title(self, seed: dict | None) -> str:
         if not seed:
@@ -104,23 +139,26 @@ class MapFeature:
         self.save()
 
     def set_criterion(self, field: str, value: str) -> None:
+        self.unpin()
         self.settings["criteria"][field] = value
         self.index = 0
         self.changed()
 
     def reset_criteria(self) -> None:
-        self.settings["criteria"] = {}
+        self.settings["criteria"] = {k: v for k, v in (("map", self.settings["map_override"]), ("nightlord", self.settings["nightlord_override"])) if v}
         self.settings["constraints"] = []
         self.index = 0
         self.changed()
 
     def add_constraint(self, x: float, y: float, label: str) -> None:
+        self.unpin()
         self.settings["constraints"] = [c for c in self.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 > 12 ** 2] + [{"x": round(x, 1), "y": round(y, 1), "label": label}]
         self.index = 0
         self.changed()
 
     def remove_constraint(self, position: int) -> None:
         if 0 <= position < len(self.constraints):
+            self.unpin()
             del self.constraints[position]
             self.index = 0
             self.changed()
@@ -136,6 +174,14 @@ class MapFeature:
         self.settings[key] = value
         if key == "preset":
             self.tracker.set_preset(value)
+        if key == "nightlord_override":
+            self.unpin()
+            if value:
+                self.settings["criteria"]["nightlord"] = value
+            else:
+                self.settings["criteria"].pop("nightlord", None)
+            self.index = 0
+            self._auto_key = ()
         if key == "map_override":
             # A chosen map type is also the map filter of the patterns; "automatic" leaves the filter to the recognition.
             if value:
@@ -192,13 +238,10 @@ class MapFeature:
         return f"{self.screen_size[0]}x{self.screen_size[1]}"
 
     def toggle_overlay(self) -> None:
-        if not self.settings["overlay_enabled"] and not self.can_show():
-            self.last_error = "Narrow the patterns down to 3 or fewer first."
-            for listener in self.listeners:
-                listener()
-            return
         self.last_error = ""
-        self.set_option("overlay_enabled", not self.settings["overlay_enabled"])
+        turning_off = self.settings["overlay_enabled"]
+        self._auto_blocked = turning_off  # a manual "off" is respected until the map is closed and opened again
+        self.set_option("overlay_enabled", not turning_off)
 
     def set_edit(self, on: bool) -> None:
         self.edit_mode = on
@@ -224,49 +267,76 @@ class MapFeature:
         return placement.variant if placement and perf_counter() - seen < LOST_AFTER_SECONDS else ""
 
     def status(self) -> str:
+        """One or two lines for the panel: what the program is doing and what it knows."""
+        lines = []
         if self.last_error:
-            return self.last_error
-        seed = self.current_seed()
+            lines.append(self.last_error)
+        lines.append(self.detection_text())
+        found = self.candidates()
         if not self.settings["overlay_enabled"]:
-            return (self.auto_info + "\n" if self.auto_info else "") + f"{len(self.candidates())} possible patterns"
-        if self.edit_mode:
-            return "Editing alignment: drag the dots onto the game's icons"
-        if seed and self.settings["follow_game_map"]:
+            lines.append(f"{len(found)} possible pattern{'s' if len(found) != 1 else ''}")
+        elif self.edit_mode:
+            lines.append("Editing alignment: drag the dots onto the game's icons")
+        else:
+            expected = self.display_map()
             variant = self.detected_variant()
-            if variant and variant != seed["map"]:
-                return f"The game shows the {variant.replace('_', ' ')} map, but this pattern is on {seed['map'].replace('_', ' ')}"
-            if not variant:
-                return "Waiting for the in-game map to be opened" if self.settings["auto_show"] else "Map not seen: using the saved alignment"
-        return "Overlay on"
+            if expected and self.settings["follow_game_map"] and variant and variant != expected:
+                lines.append(f"The game shows the {variant.replace('_', ' ')} map, but the pattern is on {expected.replace('_', ' ')}")
+            elif self.settings["follow_game_map"] and not variant:
+                lines.append("Waiting for the in-game map to be opened" if self.settings["auto_show"] else "Map not seen: using the saved alignment")
+            else:
+                lines.append("Overlay on" + ("" if len(found) <= MAX_PATTERNS_FOR_OVERLAY else f" (only what all {len(found)} patterns share)"))
+        return "\n".join(lines)
+
+    def detection_text(self) -> str:
+        if not self.settings["auto_identify"]:
+            return "Automatic recognition is off"
+        titles = {"idle": "Recognition: waiting for the in-game map", "looking": "Recognition: looking…", "found": "Recognition: done", "unclear": "Recognition: not sure"}
+        text = titles.get(self.auto_state, "")
+        if self.auto_details:
+            text += "\n" + "\n".join(self.auto_details)
+        return text
+
+    def retry_detect(self) -> None:
+        """Starts the recognition again (also bound to a hotkey)."""
+        self._retry = True
+        self._auto_blocked = False
+        self.auto_state = "looking"
+        self.auto_details = ["Trying again…"]
+        for listener in self.listeners:
+            listener()
 
     def _apply(self) -> None:
         """Puts the state on the overlay window (always called on the Tk thread)."""
-        enabled = self.settings["overlay_enabled"]
-        seed = self.current_seed()
-        if (not enabled or seed is None) and self.overlay is None:
+        pois = self.display_pois()
+        if (not self.settings["overlay_enabled"] or not pois) and self.overlay is None:
             return
         overlay = self.ensure_overlay()
         overlay.set_options(self.options())
-        overlay.set_pois(seed["pois"] if seed else [])
+        overlay.set_pois(pois)
         self.tick()
 
     def tick(self) -> None:
         """Decides every 40 ms whether the overlay is visible and where the map is."""
         if self._auto_pending is not None:
             self._apply_auto()
+        for listener in self.listeners:
+            if self.auto_state != self._shown_state:
+                self._shown_state = self.auto_state
+                listener()
         if self.overlay is None:
             return
-        seed = self.current_seed()
         s = self.settings
+        expected = self.display_map()
         placement, seen = self._result
         fresh = placement is not None and perf_counter() - seen < LOST_AFTER_SECONDS
         use_placement = None
-        if not s["overlay_enabled"] or seed is None:
+        if not s["overlay_enabled"] or not self.overlay.pois:
             visible = False
         elif self.edit_mode:
             visible = True
         elif s["follow_game_map"]:
-            if fresh and placement.variant == seed["map"]:
+            if fresh and (not expected or placement.variant == expected):
                 visible, use_placement = True, (placement.scale, placement.x, placement.y)
             else:
                 visible = not s["auto_show"]
@@ -325,14 +395,55 @@ class MapFeature:
             self._stop.wait(max(0.01, period - (perf_counter() - started)))
 
     # ---- automatic recognition -----------------------------------------------------------------------------------------------------
+    def log(self, text: str) -> None:
+        """Keeps a small log of what the recognition saw, for troubleshooting (map_detect.log in the program's data folder)."""
+        try:
+            log_path = path.join(self.data_path, "map_detect.log")
+            if path.exists(log_path) and path.getsize(log_path) > 200_000:
+                with open(log_path, "r", encoding="utf-8") as old:
+                    kept = old.readlines()[-300:]
+                with open(log_path, "w", encoding="utf-8") as new:
+                    new.writelines(kept)
+            with open(log_path, "a", encoding="utf-8") as file:
+                file.write(f"{strftime('%Y-%m-%d %H:%M:%S')}  {text}\n")
+        except OSError:
+            pass
+
+    def save_snapshot(self, reason: str = "manual") -> str:
+        """Saves the picture the recognition worked on (and what it found) so that a failure can be examined. Returns the folder."""
+        folder = path.join(self.data_path, "map_debug")
+        try:
+            makedirs(folder, exist_ok=True)
+            names = sorted(listdir(folder))
+            for old in names[:-12]:  # keep the folder small
+                remove(path.join(folder, old))
+            frame = self._last_frame
+            if frame is not None:
+                stamp = strftime("%Y%m%d-%H%M%S")
+                cv2.imwrite(path.join(folder, f"{stamp}-{reason}-map.png"), frame[0])
+                with open(path.join(folder, f"{stamp}-{reason}.txt"), "w", encoding="utf-8") as file:
+                    file.write(f"origin={frame[1]} placement={frame[2]}\nscreen={self.screen_size}\n" + "\n".join(self.auto_details) + "\n")
+        except OSError:
+            pass
+        return folder
+
     def _auto_step(self, placement: MapPlacement | None, bgr: np.ndarray, origin: tuple[int, int]) -> None:
         """Runs on the tracking thread. Once the game map is seen, tries to recognize the pattern (a few times, in case it is not clear)."""
-        found = placement is not None
-        if not found:
+        if placement is None:
+            if self._was_found:
+                self._auto_blocked = False
+                if self.auto_state == "looking":
+                    self.auto_state = "unclear"
             self._was_found = False
+            if self.auto_state in ("found", "unclear", "looking") and not self._retry:
+                self.auto_state = "idle" if self.auto_state != "unclear" else self.auto_state
             return
-        if not self._was_found:  # the map was just opened
-            self._was_found, self._auto_session_tries, self._auto_best_fields = True, 0, 0
+        self._last_frame = (bgr, origin, placement)
+        if not self._was_found or self._retry:  # the map was just opened, or the player asked again
+            self._was_found, self._retry = True, False
+            self._auto_session_tries, self._auto_best_fields = 0, 0
+            if self.settings["auto_identify"]:
+                self.auto_state = "looking"
         if not self.settings["auto_identify"] or self._auto_session_tries >= AUTO_ATTEMPTS or self._auto_pending is not None:
             return
         if self._auto_session_tries and perf_counter() - getattr(self, "_auto_last", 0) < 1.0:
@@ -340,38 +451,71 @@ class MapFeature:
         self._auto_last = perf_counter()
         self._auto_session_tries += 1
         result = self._identify(placement, bgr, origin)
-        fields = sum(1 for k in ("map", "nightlord", "spawn") if result.get(k))
-        if fields > self._auto_best_fields:
-            self._auto_best_fields = fields
+        score = sum(1 for k in ("map", "nightlord", "spawn", "seed_id") if result.get(k))
+        if score > self._auto_best_fields:
+            self._auto_best_fields = score
             self._auto_pending = result
-        if fields == 3:
+        done = bool(result.get("seed_id")) or self._auto_session_tries >= AUTO_ATTEMPTS
+        if result.get("seed_id"):
             self._auto_session_tries = AUTO_ATTEMPTS
+        if done:
+            self.auto_state = "found" if self._auto_best_fields >= 3 or result.get("seed_id") else "unclear"
+            if self.auto_state == "unclear":
+                self.save_snapshot("unclear")
 
     def _identify(self, placement: MapPlacement, bgr: np.ndarray, origin: tuple[int, int]) -> dict:
         width, height = self.screen_size
+        details: list[str] = []
         result: dict = {"map": placement.variant}
-        if self.matcher is None:
-            names = sorted({s.get("nightlord", "") for s in self.seeds if s.get("nightlord")})
-            self.matcher = NightlordMatcher(path.join(path.dirname(self.maps_path), "icons", "nightlords"), names)
-        left, top, right, bottom = scaled_region(PORTRAIT_REGION, width, height)
-        portrait = cv2.cvtColor(self._grab((left, top, right, bottom)), cv2.COLOR_BGR2GRAY)
-        found = self.matcher.detect(portrait, height)
-        if found:
-            result["nightlord"] = found[0]
-        candidates = [s for s in self.seeds if s["map"] == placement.variant and (not found or s.get("nightlord") == found[0])]
+        details.append(f"Map: {placement.variant.replace('_', ' ').title()} ({placement.inliers} matches)")
+        forced_nightlord = self.settings["nightlord_override"]
+        found = None
+        if forced_nightlord:
+            result["nightlord"] = forced_nightlord
+            details.append(f"Nightlord: {nightlord_label(forced_nightlord)} (chosen)")
+        else:
+            if self.matcher is None:
+                names = sorted({s.get("nightlord", "") for s in self.seeds if s.get("nightlord")})
+                self.matcher = NightlordMatcher(path.join(path.dirname(self.maps_path), "icons", "nightlords"), names)
+            left, top, right, bottom = scaled_region(PORTRAIT_REGION, width, height)
+            portrait = cv2.cvtColor(self._grab((left, top, right, bottom)), cv2.COLOR_BGR2GRAY)
+            found = self.matcher.detect(portrait, height)
+            if found:
+                result["nightlord"] = found[0]
+                details.append(f"Nightlord: {nightlord_label(found[0])} ({found[1]} matches)")
+            else:
+                details.append("Nightlord: not recognized (choose it in the menu)")
+        nightlord = result.get("nightlord")
+        candidates = [s for s in self.seeds if s["map"] == placement.variant and (not nightlord or s.get("nightlord") == nightlord)]
         spawns: dict[tuple[float, float], str] = {}
         for seed in candidates:
             for poi in seed.get("pois", []):
                 if poi.get("category") == "spawn":
                     spawns[(poi["x"], poi["y"])] = seed_value(seed, "spawn")
-        if found and len(set(spawns.values())) > 1:
+        if nightlord and len(set(spawns.values())) > 1:
             points = list(spawns)
             centers = [(placement.to_screen(x, y)[0] - origin[0], placement.to_screen(x, y)[1] - origin[1]) for x, y in points]
-            winner = pick_spawn(spawn_evidence(bgr, centers, height / 1080))
+            scores = spawn_evidence(bgr, centers, height / 1080)
+            winner = pick_spawn(scores)
+            best = max(scores) if scores else 0
             if winner is not None:
                 result["spawn"] = spawns[points[winner]]
-        elif found and len(set(spawns.values())) == 1:
+                candidates = [s for s in candidates if seed_value(s, "spawn") == result["spawn"]]
+                details.append(f"Spawn: {result['spawn']} (score {best:.0f})")
+            else:
+                details.append(f"Spawn: not clear (best score {best:.0f}); click your spawn point in Find pattern")
+        elif nightlord and len(set(spawns.values())) == 1:
             result["spawn"] = next(iter(spawns.values()))
+        if len(candidates) > 1 or result.get("spawn"):
+            ranked = self.scorer.rank(bgr, origin, placement, candidates)
+            winner_id = pick_seed(ranked)
+            if ranked:
+                top2 = ", ".join(f"#{sid} {score:.2f}" for score, sid in ranked[:3])
+                details.append(f"Icons: {top2}" + (f" -> #{winner_id}" if winner_id else " (not clear)"))
+            if winner_id:
+                result["seed_id"] = winner_id
+        self.auto_details = details
+        self.log(" | ".join(details))
         return result
 
     def _apply_auto(self) -> None:
@@ -384,9 +528,15 @@ class MapFeature:
         changed = any(o and o != n for o, n in zip(old, key)) if old else True
         if changed:
             self.settings["criteria"], self.settings["constraints"] = {}, []
+            for field, option in (("map", "map_override"), ("nightlord", "nightlord_override")):
+                if self.settings[option]:
+                    self.settings["criteria"][field] = self.settings[option]
         for field in ("map", "nightlord", "spawn"):
             if result.get(field):
                 self.settings["criteria"][field] = result[field]
+        self.settings["criteria"].pop("seed_id", None)
+        if result.get("seed_id"):
+            self.settings["criteria"]["seed_id"] = result["seed_id"]
         self._auto_key = key
         self.index = 0
         parts = [result["map"].replace("_", " ").title()] if result.get("map") else []
@@ -394,8 +544,10 @@ class MapFeature:
             parts.append(nightlord_label(result["nightlord"]))
         if result.get("spawn"):
             parts.append(result["spawn"])
+        if result.get("seed_id"):
+            parts.append(f"pattern #{result['seed_id']}")
         self.auto_info = "Recognized: " + " · ".join(parts) if parts else ""
-        if self.settings["auto_overlay"] and self.can_show() and not self.settings["overlay_enabled"]:
+        if self.settings["auto_overlay"] and self.can_show() and not self.settings["overlay_enabled"] and not self._auto_blocked:
             self.settings["overlay_enabled"] = True
         self.changed()
 
@@ -408,6 +560,7 @@ class MapFeature:
             "toggle_labels": lambda: self.toggle_option("show_labels"),
             "cycle_label_level": self.cycle_label_level,
             "toggle_edit": lambda: self.set_edit(not self.edit_mode),
+            "retry_detect": self.retry_detect,
         }
 
     def start_inputs(self) -> None:

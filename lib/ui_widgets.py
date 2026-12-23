@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
 
 BG = "#11141b"
 CARD = "#1a1f2a"
@@ -56,6 +56,18 @@ def _inside_cards(rules: str) -> str:
 
 
 STYLE = _BASE + _CONTROLS + _inside_cards(_CONTROLS)
+
+
+class NoScrollComboBox(QComboBox):
+    """A drop-down that the mouse wheel does not change: the wheel scrolls the window instead."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class NoScrollSlider(QSlider):
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 def muted(label: QLabel) -> QLabel:
@@ -150,7 +162,7 @@ class SliderRow(QWidget):
         layout.setContentsMargins(0, 2, 0, 2)
         self.suffix = suffix
         layout.addWidget(QLabel(text), 2)
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = NoScrollSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(low, high)
         layout.addWidget(self.slider, 3)
         self.value_label = muted(QLabel(""))

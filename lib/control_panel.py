@@ -6,10 +6,13 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLa
 
 from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
-from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS
+from os import path
+
+from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, nightlord_label
+from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
-from lib.ui_widgets import ACCENT, STYLE, Section, SliderRow, ToggleRow, muted
+from lib.ui_widgets import ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo"}
 LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
@@ -120,7 +123,7 @@ class ControlPanel(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)  # catches changes made elsewhere (the detected character, hotkeys)
         self.timer.start(400)
-        for widget in self.findChildren(QComboBox) + self.findChildren(BindButton):
+        for widget in self.findChildren(NoScrollComboBox) + self.findChildren(BindButton):
             widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)  # never let a long text make the window wider
         self.refresh()
 
@@ -157,12 +160,12 @@ class ControlPanel(QWidget):
             section.add(widget)
         grid = QGridLayout()
         grid.addWidget(QLabel("Character"), 0, 0)
-        self.character_combo = QComboBox()
+        self.character_combo = NoScrollComboBox()
         self.character_combo.addItems(self.host.characters())
         self.character_combo.activated.connect(lambda _i: self.host.select_character(self.character_combo.currentText()))
         grid.addWidget(self.character_combo, 0, 1)
         grid.addWidget(QLabel("Language"), 1, 0)
-        self.language_combo = QComboBox()
+        self.language_combo = NoScrollComboBox()
         self.language_combo.addItems(self.host.languages)
         self.language_combo.activated.connect(lambda _i: self.host.select_language(self.language_combo.currentText()))
         grid.addWidget(self.language_combo, 1, 1)
@@ -178,6 +181,31 @@ class ControlPanel(QWidget):
         f = self.feature
         section = Section("Map overlay", expanded=False)
         self.map_section = section
+        section.add(muted(QLabel("1. Choose the Nightlord and the map type (or leave them on Automatic)")))
+        top = QGridLayout()
+        top.setColumnStretch(1, 1)
+        top.addWidget(QLabel("Nightlord"), 0, 0)
+        self.nightlord_combo = NoScrollComboBox()
+        self.nightlord_combo.addItem("Automatic", "")
+        icons_dir = path.join(path.dirname(f.maps_path), "icons", "nightlords")
+        for name in sorted({seed.get("nightlord", "") for seed in f.seeds if seed.get("nightlord")}, key=nightlord_label):
+            icon = load_icon(path.join(icons_dir, f"{name}.webp"))
+            self.nightlord_combo.addItem(nightlord_label(name), name)
+            if icon:
+                self.nightlord_combo.setItemIcon(self.nightlord_combo.count() - 1, icon)
+        self.nightlord_combo.activated.connect(lambda _i: f.set_option("nightlord_override", self.nightlord_combo.currentData()))
+        top.addWidget(self.nightlord_combo, 0, 1)
+        top.addWidget(QLabel("Map type"), 1, 0)
+        self.map_combo = NoScrollComboBox()
+        self.map_combo.addItem("Automatic", "")
+        for map_id in ("default", "mountaintop", "crater", "rotted_woods", "noklateo"):
+            self.map_combo.addItem(MAP_NAMES[map_id], map_id)
+        self.map_combo.activated.connect(lambda _i: f.set_option("map_override", self.map_combo.currentData()))
+        top.addWidget(self.map_combo, 1, 1)
+        holder = QWidget()
+        holder.setLayout(top)
+        section.add(holder)
+        section.add(muted(QLabel("2. Spawn point and buildings: automatic, or click them in Find pattern")))
         self.pattern_label = QLabel("")
         self.pattern_label.setWordWrap(True)
         self.pattern_label.setStyleSheet("font-weight: 700;")
@@ -200,6 +228,20 @@ class ControlPanel(QWidget):
         holder = QWidget()
         holder.setLayout(row)
         section.add(holder)
+        row2 = QHBoxLayout()
+        again = QPushButton("Recognize again")
+        again.setToolTip("Reads the map, Nightlord, spawn point and icons again (also a hotkey)")
+        again.clicked.connect(f.retry_detect)
+        snapshot = QPushButton("Save debug info")
+        snapshot.setToolTip("Saves the picture the recognition saw and a log, for troubleshooting")
+        snapshot.clicked.connect(self.save_debug)
+        row2.addWidget(again, 1)
+        row2.addWidget(snapshot, 1)
+        holder2 = QWidget()
+        holder2.setLayout(row2)
+        section.add(holder2)
+        self.debug_label = muted(QLabel(""))
+        section.add(self.debug_label)
         self.overlay_switch = ToggleRow("Show overlay", "Dots and labels over the game's map (needs 3 patterns or fewer)")
         self.overlay_switch.changed.connect(lambda _on: f.toggle_overlay())
         section.add(self.overlay_switch)
@@ -233,21 +275,14 @@ class ControlPanel(QWidget):
         self.nudge_holder.setLayout(nudge)
         section.add(self.nudge_holder)
         grid = QGridLayout()
-        grid.addWidget(QLabel("Map type"), 2, 0)
-        self.map_combo = QComboBox()
-        self.map_combo.addItem("Automatic", "")
-        for map_id in ("default", "mountaintop", "crater", "rotted_woods", "noklateo"):
-            self.map_combo.addItem(MAP_NAMES[map_id], map_id)
-        self.map_combo.activated.connect(lambda _i: f.set_option("map_override", self.map_combo.currentData()))
-        grid.addWidget(self.map_combo, 2, 1)
         grid.addWidget(QLabel("Label length"), 0, 0)
-        self.level_combo = QComboBox()
+        self.level_combo = NoScrollComboBox()
         for level in LEVELS:
             self.level_combo.addItem(LEVEL_NAMES[level], level)
         self.level_combo.activated.connect(lambda _i: f.set_option("label_level", self.level_combo.currentData()))
         grid.addWidget(self.level_combo, 0, 1)
         grid.addWidget(QLabel("Performance"), 1, 0)
-        self.preset_combo = QComboBox()
+        self.preset_combo = NoScrollComboBox()
         for preset in PERFORMANCE_PRESETS:
             self.preset_combo.addItem(PRESET_NAMES[preset], preset)
         self.preset_combo.activated.connect(lambda _i: f.set_option("preset", self.preset_combo.currentData()))
@@ -302,6 +337,10 @@ class ControlPanel(QWidget):
         col.addWidget(section)
 
     # ---- refreshing ----------------------------------------------------------------------------------------------------------------
+    def save_debug(self) -> None:
+        folder = self.feature.save_snapshot("manual")
+        self.debug_label.setText(f"Saved in {folder} (the log is map_detect.log in the folder above it)")
+
     def open_picker(self) -> None:
         from lib.pattern_picker import PatternPicker
 
@@ -338,6 +377,7 @@ class ControlPanel(QWidget):
             self.pattern_label.setText(f.seed_title(seed) + position)
         else:
             self.pattern_label.setText("Use “Find pattern…” to narrow it down" if found else "No pattern matches")
+        self.pattern_label.setVisible(True)
         self.status_label.setText(f.status())
         self.overlay_switch.set_value(s["overlay_enabled"])
         for key, row in self.toggles.items():
@@ -346,6 +386,7 @@ class ControlPanel(QWidget):
         self.nudge_holder.setVisible(f.edit_mode)
         self.level_combo.setCurrentIndex(max(0, self.level_combo.findData(s["label_level"])))
         self.map_combo.setCurrentIndex(max(0, self.map_combo.findData(s["map_override"])))
+        self.nightlord_combo.setCurrentIndex(max(0, self.nightlord_combo.findData(s["nightlord_override"])))
         self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(s["preset"])))
         for key, slider in self.sliders.items():
             slider.set_value(int(s[key]))

@@ -103,3 +103,78 @@ def pick_spawn(scores: list[float]) -> int | None:
     if best >= SPAWN_MIN_SCORE and best - second >= SPAWN_MARGIN:
         return order[0]
     return None
+
+
+# ---- the building icons: which whole pattern fits what the screen shows ------------------------------------------------------------------
+
+ICON_MIN_SCORE = 0.30  # average match of the icons of the best pattern
+ICON_MARGIN = 0.04  # and how much better it must be than the second best
+ICON_SEARCH = 6  # screen pixels around the expected place (the table of places is only exact to about 8 map pixels)
+
+
+class IconScorer:
+    """
+    Scores each candidate pattern by how well the building icons it should have (resources/maps/seed_slots.json) match the screen.
+    One icon alone is often unclear, but the average over all the icons of a pattern separates the patterns well.
+    The icons of the game grow with the map, so they are drawn at the scale of the map.
+    """
+
+    def __init__(self, poi_icons):
+        self.poi_icons = poi_icons
+        self.images: dict[str, np.ndarray] = {}
+        self.cache: dict[tuple[str, int], tuple] = {}
+
+    def _template(self, name: str, scale: float):
+        key = (name, int(round(scale * 1000)))
+        if key not in self.cache:
+            if name not in self.images:
+                self.images[name] = cv2.imread(self.poi_icons.icon_file(name), cv2.IMREAD_UNCHANGED)
+            image = self.images[name]
+            if image is None or image.ndim != 3 or image.shape[2] != 4:
+                self.cache[key] = None
+            else:
+                size = max(8, int(round(80 * scale)))
+                small = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
+                alpha = (small[..., 3] > 180).astype(np.uint8) * 255
+                self.cache[key] = (small[..., :3], np.repeat(alpha[:, :, None], 3, 2))
+        return self.cache[key]
+
+    def score_seed(self, bgr: np.ndarray, origin: tuple[int, int], placement, seed: dict) -> tuple[float, int]:
+        """(average match, number of icons compared)."""
+        slots = self.poi_icons.seeds.get(str(seed.get("id")), {})
+        values = []
+        height, width = bgr.shape[:2]
+        for slot, icon in slots.items():
+            if icon in ("spawn", "empty") or slot not in self.poi_icons.coords:
+                continue
+            template = self._template(icon, placement.scale)
+            if template is None:
+                continue
+            cx, cy = self.poi_icons.slot_to_map(slot)
+            sx, sy = placement.to_screen(cx, cy)
+            sx, sy = int(sx - origin[0]), int(sy - origin[1])
+            half = int(40 * placement.scale + ICON_SEARCH)
+            if sx - half < 0 or sy - half < 0 or sx + half > width or sy + half > height:
+                continue  # the icon is outside the visible part of the map
+            crop = bgr[sy - half : sy + half, sx - half : sx + half]
+            t, m = template
+            if crop.shape[0] < t.shape[0] or crop.shape[1] < t.shape[1]:
+                continue
+            result = cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED, mask=m)
+            values.append(float(np.nan_to_num(result, nan=-1, posinf=-1, neginf=-1).max()))
+        return (float(np.mean(values)), len(values)) if values else (-1.0, 0)
+
+    def rank(self, bgr: np.ndarray, origin: tuple[int, int], placement, seeds: list[dict]) -> list[tuple[float, str]]:
+        ranked = [(self.score_seed(bgr, origin, placement, s), s["id"]) for s in seeds]
+        return sorted(((score, sid) for (score, count), sid in ranked if count >= 5), reverse=True)
+
+
+def pick_seed(ranked: list[tuple[float, str]]) -> str | None:
+    """The id of the clearly best pattern, or None."""
+    if not ranked:
+        return None
+    if len(ranked) == 1:
+        return ranked[0][1] if ranked[0][0] >= ICON_MIN_SCORE else None
+    if ranked[0][0] >= ICON_MIN_SCORE and ranked[0][0] - ranked[1][0] >= ICON_MARGIN:
+        return ranked[0][1]
+    return None

@@ -119,6 +119,7 @@ DEFAULT_HOTKEYS: dict[str, str] = {
     "toggle_labels": "<ctrl>+<alt>+l",
     "cycle_label_level": "<ctrl>+<alt>+k",
     "toggle_edit": "<ctrl>+<alt>+e",
+    "retry_detect": "<ctrl>+<alt>+r",
 }
 # Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
 DEFAULT_PAD_HOTKEYS: dict[str, str] = {
@@ -126,6 +127,7 @@ DEFAULT_PAD_HOTKEYS: dict[str, str] = {
     "next_pattern": "pad:back+dpad_right",
     "previous_pattern": "pad:back+dpad_left",
     "toggle_labels": "pad:back+dpad_down",
+    "retry_detect": "pad:back+y",
 }
 
 
@@ -148,6 +150,7 @@ def default_settings() -> dict:
         "font_size": 11,
         "colors": {},
         "preset": "balanced",
+        "nightlord_override": "",  # "" = recognize the Nightlord from the portrait
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,  # recognize map, Nightlord and spawn point from the game screen
         "auto_overlay": True,  # and turn the overlay on once the pattern is known
@@ -184,12 +187,18 @@ def save_settings(settings_path: str, settings: dict) -> None:
 
 # ---- Plotting: narrowing the patterns down with what the player sees on the in-game map -------------------------------------------------
 
+from lib.labels import building_type, simple_poi
+
 POI_RADIUS = 12.0  # map pixels: two points closer than this are "the same place" (the points of different patterns can differ a little)
 NOTHING = "(nothing here)"
 
 
 def _near(poi: dict, x: float, y: float, radius: float) -> bool:
     return (poi["x"] - x) ** 2 + (poi["y"] - y) ** 2 <= radius * radius
+
+
+def _same_label(poi_label: str, wanted: str) -> bool:
+    return poi_label == wanted or simple_poi(poi_label) == wanted
 
 
 def labels_at(seeds: list[dict], x: float, y: float, radius: float = POI_RADIUS) -> list[tuple[str, int]]:
@@ -210,11 +219,11 @@ def apply_constraints(seeds: list[dict], constraints: list[dict], radius: float 
         if label == NOTHING:
             result = [s for s in result if not any(_near(p, x, y, radius) for p in s.get("pois", []))]
         else:
-            result = [s for s in result if any(_near(p, x, y, radius) and p.get("label") == label for p in s.get("pois", []))]
+            result = [s for s in result if any(_near(p, x, y, radius) and _same_label(p.get("label", ""), label) for p in s.get("pois", []))]
     return result
 
 
-def informative_places(seeds: list[dict], limit: int = 40) -> list[tuple[float, float, int]]:
+def informative_places(seeds: list[dict], limit: int = 40, buildings_only: bool = False) -> list[tuple[float, float, int]]:
     """
     Places where the remaining patterns differ the most, as [(x, y, number of different things there)]. The plotting window highlights them,
     so the player knows where to look first. Places are the points of the patterns merged by distance.
@@ -222,12 +231,14 @@ def informative_places(seeds: list[dict], limit: int = 40) -> list[tuple[float, 
     clusters: list[list] = []  # [x, y, set of labels]
     for seed in seeds:
         for p in seed.get("pois", []):
+            if buildings_only and not building_type(p.get("label", "")):
+                continue
             for c in clusters:
                 if _near(p, c[0], c[1], POI_RADIUS):
-                    c[2].add(p.get("label", ""))
+                    c[2].add(simple_poi(p.get("label", "")) if buildings_only else p.get("label", ""))
                     break
             else:
-                clusters.append([p["x"], p["y"], {p.get("label", "")}])
+                clusters.append([p["x"], p["y"], {simple_poi(p.get("label", "")) if buildings_only else p.get("label", "")}])
     scored = []
     for x, y, labels in clusters:
         scored.append((x, y, len(labels) + (1 if any(not any(_near(p, x, y, POI_RADIUS) for p in s.get("pois", [])) for s in seeds) else 0)))

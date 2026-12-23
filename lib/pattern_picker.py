@@ -8,12 +8,13 @@ from os import path
 import cv2
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
 from lib.labels import CATEGORY_COLORS, nightlord_label, poi_text
-from lib.map_view import ANY, NOTHING, POI_RADIUS, SEED_FIELDS, apply_constraints, filter_seeds, informative_places, labels_at, options_for
+from lib.labels import simple_poi
+from lib.map_view import ANY, NOTHING, POI_RADIUS, apply_constraints, filter_seeds, informative_places, seed_value
 from lib.poi_icons import PoiIcons
-from lib.ui_widgets import ACCENT, BG, STYLE, muted
+from lib.ui_widgets import ACCENT, BG, STYLE, NoScrollComboBox, muted
 
 MAP_SIZE = 1536
 
@@ -48,20 +49,23 @@ def circle_icon(color: str, ring: bool = False) -> QIcon:
     return QIcon(pixmap)
 
 
-FIELDS_SHOWN = ("map", "nightlord", "spawn")  # what the game shows at the start; events and night bosses only happen later
 
 
 class MapCanvas(QWidget):
+    """The map with the places that can be clicked: first the spawn points, then the buildings where the remaining patterns differ."""
+
     def __init__(self, feature, on_place):
         super().__init__()
         self.feature = feature
         self.on_place = on_place
         self.image: QImage | None = None
         self.image_id = ""
-        self.places: list[tuple[float, float, int]] = []
+        self.mode = "buildings"  # or "spawn"
+        self.places: list[tuple[float, float, int]] = []  # (x, y, number of different things there)
+        self.pixmaps: dict[tuple[int, int], QPixmap] = {}  # icon of each place, by rounded position
+        self.hint = ""
         self.selected: tuple[float, float] | None = None
         self.setMinimumSize(520, 520)
-        self.setMouseTracking(True)
 
     def set_map(self, map_id: str) -> None:
         if map_id != self.image_id:
@@ -85,12 +89,10 @@ class MapCanvas(QWidget):
         if self.image is None:
             return
         x, y = self._to_map(event.position())
-        if not (0 <= x <= MAP_SIZE and 0 <= y <= MAP_SIZE):
-            return
-        # Only the circled places can be chosen: those are where the remaining patterns differ
-        choices = [p for p in self.places if p[2] > 1]
-        best = min(choices, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2, default=None)
-        if best is not None and (best[0] - x) ** 2 + (best[1] - y) ** 2 < (POI_RADIUS * 2.2) ** 2:
+        # Only the circled places can be chosen
+        clickable = self.places if self.mode == "spawn" else [p for p in self.places if p[2] > 1]
+        best = min(clickable, key=lambda p: (p[0] - x) ** 2 + (p[1] - y) ** 2, default=None)
+        if best is not None and (best[0] - x) ** 2 + (best[1] - y) ** 2 < (POI_RADIUS * 2.5) ** 2:
             self.selected = (best[0], best[1])
             self.on_place(best[0], best[1])
             self.update()
@@ -102,28 +104,36 @@ class MapCanvas(QWidget):
         painter.fillRect(self.rect(), QColor(BG))
         if self.image is None:
             painter.setPen(QColor("#8a93a6"))
-            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Choose the map on the right\n(or open the in-game map and it is detected)")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.hint or "Choose the map type in the main window\n(or open the in-game map)")
             return
         r = self._rect()
         painter.drawImage(r, self.image)
-        scale = r.width() / MAP_SIZE
         for x, y, count in self.places:
-            if count > 1:
-                painter.setPen(QPen(QColor(79, 209, 197, 230), 2))
-                painter.setBrush(QColor(79, 209, 197, 35))
-                painter.drawEllipse(self._to_screen(x, y), 8 + min(count, 6) * 0.8, 8 + min(count, 6) * 0.8)
-            else:  # the same in every remaining pattern: nothing to choose here
-                painter.setPen(Qt.PenStyle.NoPen)
+            if self.mode == "buildings" and count <= 1:
+                painter.setPen(Qt.PenStyle.NoPen)  # the same in every remaining pattern: nothing to choose here
                 painter.setBrush(QColor(255, 255, 255, 90))
                 painter.drawEllipse(self._to_screen(x, y), 3, 3)
+                continue
+            center = self._to_screen(x, y)
+            radius = 15 if self.mode == "spawn" else 14
+            painter.setPen(QPen(QColor(79, 209, 197, 240), 2.5))
+            painter.setBrush(QColor(40, 70, 130, 215) if self.mode == "spawn" else QColor(10, 14, 22, 190))
+            painter.drawEllipse(center, radius, radius)
+            pixmap = self.pixmaps.get((round(x), round(y)))
+            if pixmap is not None:
+                painter.drawPixmap(QRectF(center.x() - 11, center.y() - 11, 22, 22), pixmap, QRectF(pixmap.rect()))
         for c in self.feature.constraints:
             painter.setPen(QPen(QColor("#ffffff"), 2))
             painter.setBrush(QColor(61, 220, 132, 230))
-            painter.drawEllipse(self._to_screen(c["x"], c["y"]), 8, 8)
+            painter.drawEllipse(self._to_screen(c["x"], c["y"]), 6, 6)
         if self.selected:
             painter.setPen(QPen(QColor("#ffffff"), 2, Qt.PenStyle.DashLine))
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(self._to_screen(*self.selected), 14, 14)
+            painter.drawEllipse(self._to_screen(*self.selected), 19, 19)
+
+
+def _icon_pixmap(icon: QIcon | None) -> QPixmap | None:
+    return icon.pixmap(44, 44) if icon else None
 
 
 class PatternPicker(QWidget):
@@ -131,32 +141,31 @@ class PatternPicker(QWidget):
         super().__init__()
         self.feature = feature
         self.icons: dict = {}
-        self.poi_icons = PoiIcons(feature.maps_path)
+        self.poi_icons = feature.poi_icons
         self.building_icons: dict = {}
         self.setWindowTitle("Find pattern")
         self.setStyleSheet(STYLE)
-        self.resize(1040, 640)
+        self.resize(1080, 700)
         root = QHBoxLayout(self)
         self.canvas = MapCanvas(feature, self.place_clicked)
         root.addWidget(self.canvas, 3)
         side = QVBoxLayout()
         root.addLayout(side, 2)
-        side.addWidget(muted(QLabel("1. What the game shows you (optional):")))
-        self.combos: dict[str, QComboBox] = {}
-        grid = QGridLayout()
-        grid.setColumnStretch(1, 1)
-        for row, (field, title) in enumerate([f for f in SEED_FIELDS if f[0] in FIELDS_SHOWN]):
-            grid.addWidget(QLabel(title), row, 0)
-            combo = QComboBox()
-            combo.activated.connect(lambda _i, f=field: self.criterion_chosen(f))
-            self.combos[field] = combo
-            grid.addWidget(combo, row, 1)
-        side.addLayout(grid)
-        self.detected_button = QPushButton("Use the map open in the game")
-        self.detected_button.clicked.connect(self.use_detected)
-        side.addWidget(self.detected_button)
-        side.addWidget(muted(QLabel("2. Click a place on the map, then pick what you see there:")))
-        self.choices = QComboBox()
+        self.auto_label = muted(QLabel(""))
+        side.addWidget(self.auto_label)
+        again = QPushButton("Recognize again")
+        again.clicked.connect(feature.retry_detect)
+        side.addWidget(again)
+        self.step_label = QLabel("")
+        self.step_label.setStyleSheet("font-weight: 700; font-size: 14px;")
+        self.step_label.setWordWrap(True)
+        side.addWidget(self.step_label)
+        self.spawn_label = muted(QLabel(""))
+        side.addWidget(self.spawn_label)
+        self.change_spawn = QPushButton("Change spawn point")
+        self.change_spawn.clicked.connect(self.clear_spawn)
+        side.addWidget(self.change_spawn)
+        self.choices = NoScrollComboBox()
         self.choices.setIconSize(QSize(28, 28))
         self.choices.setMaxVisibleItems(24)
         self.choices.activated.connect(self.choice_chosen)
@@ -176,13 +185,14 @@ class PatternPicker(QWidget):
         buttons = QHBoxLayout()
         self.show_button = QPushButton("Show overlay")
         self.show_button.setProperty("accent", True)
-        self.show_button.clicked.connect(self.show_overlay)
+        self.show_button.clicked.connect(lambda: self.feature.toggle_overlay())
         clear = QPushButton("Clear")
         clear.setProperty("danger", True)
         clear.clicked.connect(self.clear)
         buttons.addWidget(self.show_button, 2)
         buttons.addWidget(clear, 1)
         side.addLayout(buttons)
+        side.addStretch(1)
         feature.listeners.append(self.refresh)
         self.selected_place: tuple[float, float] | None = None
         self.refresh()
@@ -190,9 +200,6 @@ class PatternPicker(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.feature.detect_requested = True
-        variant = self.feature.detected_variant()
-        if variant and not self.feature.criteria.get("map"):
-            self.feature.set_criterion("map", variant)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -203,102 +210,123 @@ class PatternPicker(QWidget):
         event.ignore()  # the window is reused
 
     # ---- actions -------------------------------------------------------------------------------------------------------------------
-    @staticmethod
-    def display(field: str, value: str) -> str:
-        if field == "map":
-            return value.replace("_", " ").title()
-        if field == "nightlord":
-            return nightlord_label(value)  # "Tricephalos (Gladius)"
-        return value
-
-    def criterion_chosen(self, field: str) -> None:
-        self.feature.set_criterion(field, self.combos[field].currentData() or ANY)
-
-    def use_detected(self) -> None:
-        variant = self.feature.detected_variant()
-        if variant:
-            self.feature.set_criterion("map", variant)
-
     def place_clicked(self, x: float, y: float) -> None:
+        f = self.feature
+        if self.canvas.mode == "spawn":
+            names = {seed_value(s, "spawn") for s in f.candidates() for p in s["pois"] if p.get("category") == "spawn" and (p["x"] - x) ** 2 + (p["y"] - y) ** 2 < 4}
+            if names:
+                self.selected_place = None
+                f.set_criterion("spawn", sorted(names)[0])
+            return
         self.selected_place = (x, y)
         self.fill_choices()
 
-    def fill_choices(self) -> None:
-        self.choices.blockSignals(True)
-        self.choices.clear()
-        if not self.selected_place:
-            self.choices.addItem("Click a circled place on the map…", None)
-            self.choices.blockSignals(False)
-            return
-        x, y = self.selected_place
+    def clear_spawn(self) -> None:
         f = self.feature
-        others = [c for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 > POI_RADIUS**2]
-        base = apply_constraints(filter_seeds(f.seeds, f.criteria), others)
-        self.choices.addItem("What do you see here?", None)
-        current = next((c.get("label") for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 <= POI_RADIUS**2), None)
-        for label, count in labels_at(base, x, y):
-            self.choices.addItem(self.label_icon(base, x, y, label), f"{label}   ({count})", label)
-            if label == current:
-                self.choices.setCurrentIndex(self.choices.count() - 1)
-        self.choices.blockSignals(False)
+        f.settings["constraints"] = []
+        f.settings["criteria"].pop("spawn", None)
+        f.unpin()
+        f.index = 0
+        f.changed()
 
-    def label_icon(self, seeds: list[dict], x: float, y: float, label: str) -> QIcon:
-        """The building icon of the game for this label (castle, church...), or a dot in the color of its category."""
-        if label == NOTHING:
-            return circle_icon("#8a93a6", ring=True)
-        name = self.poi_icons.icon_for_label(seeds, x, y, label)
-        if name:
-            if name not in self.building_icons:
-                self.building_icons[name] = load_icon(self.poi_icons.icon_file(name))
-            if self.building_icons[name]:
-                return self.building_icons[name]
-        category = next((p.get("category", "other") for s in seeds for p in s.get("pois", []) if p.get("label") == label and (p["x"] - x) ** 2 + (p["y"] - y) ** 2 <= POI_RADIUS**2), "other")
-        return circle_icon(CATEGORY_COLORS.get(category, "#ffffff"))
+    def clear(self) -> None:
+        self.selected_place = None
+        self.feature.reset_criteria()
 
     def choice_chosen(self, _index: int) -> None:
         label = self.choices.currentData()
         if self.selected_place and label is not None:
             self.feature.add_constraint(*self.selected_place, label)
 
-    def show_overlay(self) -> None:
-        if not self.feature.settings["overlay_enabled"]:
-            self.feature.toggle_overlay()
+    # ---- choices -------------------------------------------------------------------------------------------------------------------
+    def choices_at(self, seeds: list[dict], x: float, y: float) -> list[tuple[str, int, str]]:
+        """What the remaining patterns have at a place, grouped by what the player recognizes: [(simple label, patterns, example full label)]."""
+        counts: dict[str, set] = {}
+        examples: dict[str, str] = {}
+        for seed in seeds:
+            found = [p for p in seed.get("pois", []) if (p["x"] - x) ** 2 + (p["y"] - y) ** 2 <= POI_RADIUS**2]
+            for key, example in ({(simple_poi(p.get("label", "")), p.get("label", "")) for p in found} or {(NOTHING, NOTHING)}):
+                counts.setdefault(key, set()).add(seed["id"])
+                examples.setdefault(key, example)
+        return sorted(((k, len(v), examples[k]) for k, v in counts.items()), key=lambda t: (-t[1], t[0]))
 
-    def clear(self) -> None:
-        self.selected_place = None
-        self.feature.reset_criteria()
+    def fill_choices(self) -> None:
+        self.choices.blockSignals(True)
+        self.choices.clear()
+        f = self.feature
+        if not self.selected_place:
+            self.choices.addItem("Click a circled building on the map…", None)
+            self.choices.blockSignals(False)
+            return
+        x, y = self.selected_place
+        others = [c for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 > POI_RADIUS**2]
+        base = apply_constraints(filter_seeds(f.seeds, f.criteria), others)
+        self.choices.addItem("What do you see here?", None)
+        current = next((c.get("label") for c in f.constraints if (c["x"] - x) ** 2 + (c["y"] - y) ** 2 <= POI_RADIUS**2), None)
+        for label, count, example in self.choices_at(base, x, y):
+            self.choices.addItem(self.label_icon(base, x, y, example), f"{label}   ({count})", label)
+            if label == current:
+                self.choices.setCurrentIndex(self.choices.count() - 1)
+        self.choices.blockSignals(False)
+
+    def building_icon(self, name: str | None) -> QIcon | None:
+        if not name:
+            return None
+        if name not in self.building_icons:
+            self.building_icons[name] = load_icon(self.poi_icons.icon_file(name))
+        return self.building_icons[name]
+
+    def label_icon(self, seeds: list[dict], x: float, y: float, label: str) -> QIcon:
+        """The building icon of the game for this label (fort, magic fort, church...), or a dot in the color of its category."""
+        if label == NOTHING:
+            return circle_icon("#8a93a6", ring=True)
+        icon = self.building_icon(self.poi_icons.icon_for_label(seeds, x, y, label))
+        if icon:
+            return icon
+        category = next((p.get("category", "other") for s in seeds for p in s.get("pois", []) if p.get("label") == label and (p["x"] - x) ** 2 + (p["y"] - y) ** 2 <= POI_RADIUS**2), "other")
+        return circle_icon(CATEGORY_COLORS.get(category, "#ffffff"))
 
     # ---- view ----------------------------------------------------------------------------------------------------------------------
     def refresh(self) -> None:
         f = self.feature
-        criteria = f.criteria
-        for field, combo in self.combos.items():
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem("Any", ANY)
-            for value in options_for(f.seeds, criteria, field):
-                combo.addItem(self.display(field, value), value)
-                if field == "nightlord":
-                    icon = self.icons.get(value)
-                    if icon is None:
-                        icon = self.icons[value] = load_icon(path.join(path.dirname(f.maps_path), "icons", "nightlords", f"{value}.webp"))
-                    if icon:
-                        combo.setItemIcon(combo.count() - 1, icon)
-            index = combo.findData(criteria.get(field, ANY))
-            combo.setCurrentIndex(max(0, index))
-            combo.blockSignals(False)
-        self.detected_button.setVisible(bool(f.detected_variant()))
         found = f.candidates()
-        map_id = criteria.get("map", ANY)
-        if map_id == ANY:
-            maps = {s["map"] for s in found}
-            map_id = next(iter(maps)) if len(maps) == 1 else ""
-        self.canvas.set_map(map_id if map_id != ANY else "")
-        self.canvas.places = informative_places(found, 500) if map_id and len(found) > 1 else []
+        criteria = f.criteria
+        auto = f.detection_text() + (("\n" + f.auto_info) if f.auto_info else "")
+        self.auto_label.setText(auto)
+        maps = {s["map"] for s in found}
+        map_id = next(iter(maps)) if len(maps) == 1 else ""
+        self.canvas.set_map(map_id)
+        has_spawn = bool(criteria.get("spawn"))
+        spawn_mode = not has_spawn and len(found) > 1
+        self.canvas.mode = "spawn" if spawn_mode else "buildings"
+        self.canvas.pixmaps = {}
+        if spawn_mode:
+            spots: dict[tuple[int, int], tuple[float, float]] = {}
+            for s in found:
+                for p in s["pois"]:
+                    if p.get("category") == "spawn":
+                        spots[(round(p["x"]), round(p["y"]))] = (p["x"], p["y"])
+            self.canvas.places = [(x, y, 1) for x, y in spots.values()]
+            spawn_pix = _icon_pixmap(self.building_icon("spawn"))
+            for key in spots:
+                self.canvas.pixmaps[key] = spawn_pix
+            self.step_label.setText("Where did you spawn?\nClick the circle on the map.")
+            self.spawn_label.setText("")
+        else:
+            places = informative_places(found, 500, buildings_only=True) if map_id and len(found) > 1 else []
+            self.canvas.places = places
+            for x, y, count in places:
+                if count > 1:
+                    top = self.choices_at(found, x, y)[0]
+                    self.canvas.pixmaps[(round(x), round(y))] = _icon_pixmap(self.building_icon(self.poi_icons.icon_for_label(found, x, y, top[2])))
+            self.step_label.setText("Click a circled building, then pick what you see there." if len(found) > 1 else "Pattern found.")
+            self.spawn_label.setText(f"Spawn: {criteria['spawn']}" if has_spawn else "")
+        self.change_spawn.setVisible(has_spawn)
+        self.canvas.selected = self.selected_place if not spawn_mode else None
+        self.choices.setVisible(not spawn_mode and len(found) > 1)
         self.fill_choices()
         self.answers.clear()
         for c in f.constraints:
-            text = poi_text("other", c.get("label") or "", "full") if c.get("label") != NOTHING else NOTHING
             self.answers.addItem(f"✕  {c.get('label')}")
         count = len(found)
         if count == 0:
@@ -306,14 +334,10 @@ class PatternPicker(QWidget):
         elif count == 1:
             self.result_label.setText("Found it: 1 pattern.")
         else:
-            self.result_label.setText(f"{count} patterns possible" + ("" if count <= 3 else f" (get it to 3 or fewer to show the overlay)"))
+            self.result_label.setText(f"{count} patterns possible")
         self.patterns.clear()
         if count <= 12:
             for seed in found:
                 self.patterns.addItem(f.seed_title(seed))
-        self.show_button.setEnabled(f.can_show())
         self.show_button.setText("Hide overlay" if f.settings["overlay_enabled"] else "Show overlay")
-        self.show_button.clicked.disconnect()
-        self.show_button.clicked.connect(f.toggle_overlay if f.settings["overlay_enabled"] else self.show_overlay)
-        self.show_button.setEnabled(f.can_show() or f.settings["overlay_enabled"])
         self.canvas.update()
