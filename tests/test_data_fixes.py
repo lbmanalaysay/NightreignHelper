@@ -41,3 +41,18 @@ def test_black_picture_is_not_a_map(tmp_path):
 
     tracker = MapTracker(path.join(path.dirname(MAPS)))
     assert tracker.locate(np.zeros((755, 745), np.uint8), None, (1090, 165)) is None
+
+
+def test_normal_churches_and_small_camps_are_hidden_except_caravans():
+    from lib.labels import hidden_label
+
+    assert hidden_label({"category": "minor_base", "label": "X: Church - Normal"})
+    assert hidden_label({"category": "minor_base", "label": "X: Small Camp - Dogs"})
+    assert not hidden_label({"category": "minor_base", "label": "X: Small Camp - Caravans"})
+    assert not hidden_label({"category": "major_base", "label": "X: Camp - Royal Army Knights"})
+
+
+def test_language_names_are_readable():
+    from lib.constants import LANGUAGE_NAMES, LANGUAGES
+
+    assert set(LANGUAGES) == set(LANGUAGE_NAMES) and LANGUAGE_NAMES["engus"] == "English"

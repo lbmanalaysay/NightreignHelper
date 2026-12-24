@@ -91,6 +91,28 @@ TINY: dict[str, str] = {
     "Zamor Hero": "Zamor", "Zamor Heroes": "Zamor", "Banished Kn": "Banish", "Crucible Kn": "Crucbl", "Crucible Spear": "CrcSpr",
     "Crucible Sword": "CrcSwd", "Drac. Sentinel": "DrSent", "Event": "Ev",
 }
+RISE_TINY = {"Above Door": "Door", "Fleeing Stump": "Stump", "Fog Door": "Fog Door", "Imp Statue": "Imp", "Missing Statue": "Statue", "Pool Reflection": "Pool",
+             "Unlit Candle": "Candle", "Windy Trees": "Windy", "Withered Trees": "Withered"}
+EVENT_PLACE_TINY = {"Northeast Mistwood": "NE Mistwd", "Northwest Mistwood": "NW Mistwd", "West Mistwood": "W Mistwd", "South Mistwood": "S Mistwd",
+                    "Northeast Stormhill": "NE Stormhl", "Northwest Stormhill": "NW Stormhl", "Minor Erdtree": "MiniErdtree", "Summonwater Approach": "Summonwater",
+                    "Artist's Shack": "Artist", "South Lake": "S Lake"}
+# The tiny texts, by the name of the thing (after "Ruins - ", "Fort - "...): short, but still recognizable words.
+TINY_BY_NAME = {
+    "Ancestor Spirit": "Ancestor", "Ancient Dragon": "Dragon", "Ancient Hero of Zamor": "Zamor", "Ancient Heroes of Zamor": "Zamor", "Banished Knights": "Banished",
+    "Beastly Brigade": "Beastly", "Beastmen of Farum Azula": "Beastmen", "Bell Bearing Hunter": "BB Hunter", "Black Blade Kindred": "Kindred",
+    "Black Knife Assassin": "Assassin", "Bloodhound Knight": "Bloodhound", "Flame Chariots": "Chariots", "Elder Lion": "Lion", "Frenzied Flame Troll": "Frenzy Troll",
+    "Leonine Misbegotten": "Leonin", "Redmane Knights": "Redmane", "Royal Army Knights": "Army", "Crucible Knight with Spear": "Crc Spear",
+    "Crucible Knight with Sword": "Crc Sword", "Crucible Knights": "Crucible", "Crystalians": "Crystal", "Death Rite Bird": "Death Bird", "Demi-Human Queen": "Queen",
+    "Demi-Human Swordmaster": "Swordmaster", "Draconic Tree Sentinel": "Drac. Sent.", "Dragonkin Soldier": "Dragonkin", "Erdtree Avatar": "Avatar",
+    "Fallingstar Beast": "Fallingstar", "Fire Prelates": "Prelates", "Flying Dragon": "Fly Dragon", "Abductor Virgin": "Abductor", "Guardian Golem": "Golem",
+    "Lordsworn Captain": "Lordsworn", "Giant Crows": "Crows", "Godskin Apostle": "Apostle", "Godskin Noble": "Godskin Nbl", "Golden Hippopotamus": "Hippo",
+    "Grafted Scion": "Scion", "Grave Warden Duelist": "Duelist", "Fire Monk": "Monk", "Mausoleum Knight": "Mausoleum", "Oracle Envoys": "Envoys",
+    "Headless Troll": "Headless", "Ice Dragon": "Ice Dragon", "Magma Wyrm": "Wyrm", "Miranda Blossom": "Flower", "Night's Cavalry": "Cavalry", "Nox Warriors": "Nox",
+    "Putrid Ancestral Followers": "Putrid", "Royal Carian Knight": "Carian", "Royal Revenant": "Revenant", "Albinauric Archers": "Archers", "Albinaurics": "Albinauric",
+    "Battlemages": "Mages", "Depraved Perfumer": "Perfumer", "Erdtree Burial Watchdogs": "Watchdogs", "Sanguine Noble": "Sanguine", "Stoneskin Lords": "Stoneskin",
+    "Tree Sentinel": "Sentinel", "Ulcerated Tree Spirit": "Ulcerated", "Valiant Gargoyle": "Gargoyle", "Caravans": "Caravan", "Caravans and Nobles": "Caravan",
+    "Church - Rats": "Rats", "Rats": "Rats", "Godskin Duo": "Godskin Duo", "Frenzied Flame Troll ": "Frenzy Troll",
+}
 _FILLER = {"of", "the", "and", "with"}
 
 
@@ -121,6 +143,9 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
     if category == "spawn":
         return "Spawn" if level != "full" else f"Spawn: {value.removeprefix('Spawn: ')}"
     if level == "full":
+        if value.partition(" - ")[0].endswith("Sorcerer's Rise") and " - " in value:
+            kind_, _, detail_ = value.partition(" - ")
+            return f"{'Hard ' if kind_.startswith('Difficult') else ''}SR - {detail_}"
         return value
     if category == "night_circle":  # "1. Tibia Mariner" -> "N1 Tibia Mariner", shortened when needed
         number, _, boss = value.partition(". ")
@@ -137,6 +162,21 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
         if overrides and key in overrides and level in overrides[key]:
             return overrides[key][level]
 
+    if kind.endswith("Sorcerer's Rise") and detail != kind:  # long: "SR - Fleeing Stump", short: "Fleeing Stump", tiny: "Stump"
+        hard = kind.startswith("Difficult")
+        if hard:
+            text = {"short": "Hard Rise", "tiny": "Rise+"}[level]
+        else:
+            text = detail if level == "short" else RISE_TINY.get(detail, detail)
+        if overrides and text in overrides and level in overrides[text]:
+            return overrides[text][level]
+        return text
+    if level == "tiny":
+        place = detail if kind == "Map Event" else ""
+        if kind == "Map Event":
+            return f"Ev {EVENT_PLACE_TINY.get(place, place)}"[:14]
+        if detail in TINY_BY_NAME:
+            return TINY_BY_NAME[detail]
     prefix = ""
     if kind == "Map Event":
         prefix, body = "Event", SHORT.get(detail, detail)
@@ -182,3 +222,11 @@ def simple_poi(label: str) -> str:
     if building_type(label) and (not detail or detail in ("Normal", "Township") or kind in ("Church", "Sorcerer's Rise", "Township")):
         return kind.strip()
     return body.strip()
+
+
+def hidden_label(poi: dict) -> bool:
+    """Normal churches and small camps (except the caravans) are not drawn: they are only used to find the pattern."""
+    if poi.get("category") != "minor_base":
+        return False
+    value = poi.get("label", "").split(": ", 1)[-1]
+    return value == "Church - Normal" or (value.startswith("Small Camp - ") and not value.endswith(("Caravans", "Caravans and Nobles")))

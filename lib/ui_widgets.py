@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractButton, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QSizeGrip, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
 
 BG = "#11141b"
 CARD = "#1a1f2a"
@@ -209,6 +209,12 @@ class Section(QFrame):
         self.header.setCursor(Qt.CursorShape.PointingHandCursor)
         self.header.setSizePolicy(self.header.sizePolicy().horizontalPolicy(), self.header.sizePolicy().verticalPolicy())
         outer.addWidget(self.header)
+        self.summary = QWidget()  # always visible, also when the section is collapsed
+        self.summary_layout = QVBoxLayout(self.summary)
+        self.summary_layout.setContentsMargins(0, 0, 0, 0)
+        self.summary_layout.setSpacing(6)
+        outer.addWidget(self.summary)
+        self.summary.setVisible(False)
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
@@ -220,6 +226,11 @@ class Section(QFrame):
         self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._animation.finished.connect(self._finished)
         self.header.toggled.connect(self._toggle)
+
+    def add_summary(self, widget: QWidget) -> QWidget:
+        self.summary_layout.addWidget(widget)
+        self.summary.setVisible(True)
+        return widget
 
     def add(self, widget: QWidget) -> QWidget:
         self.body_layout.addWidget(widget)
@@ -236,3 +247,52 @@ class Section(QFrame):
     def _finished(self) -> None:
         if self.header.isChecked():
             self.body.setMaximumHeight(16777215)  # free again, so the content can change height
+
+
+class TitleBar(QWidget):
+    """The window's own title bar (the system one is switched off): drag to move, minimize and close buttons."""
+
+    def __init__(self, window: QWidget, title: str, closeable: bool = True):
+        super().__init__()
+        self.host_window = window
+        self.setFixedHeight(36)
+        self.setObjectName("titlebar")
+        self.setStyleSheet(
+            f"#titlebar {{ background: #0c0f15; border-bottom: 1px solid #232a3a; }}"
+            "QToolButton { border: none; background: transparent; color: #aab3c5; font-size: 15px; padding: 0 14px; }"
+            "QToolButton:hover { background: #1e2535; color: white; }"
+            "QToolButton#closebtn:hover { background: #c0392b; color: white; }"
+        )
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 0, 0, 0)
+        row.setSpacing(0)
+        label = QLabel(title)
+        label.setStyleSheet("font-weight: 700; font-size: 13px; background: transparent;")
+        row.addWidget(label, 1)
+        minimize = QToolButton()
+        minimize.setText("–")
+        minimize.clicked.connect(window.showMinimized)
+        row.addWidget(minimize)
+        if closeable:
+            close = QToolButton()
+            close.setObjectName("closebtn")
+            close.setText("✕")
+            close.clicked.connect(window.close)
+            row.addWidget(close)
+        for button in self.findChildren(QToolButton):
+            button.setFixedHeight(36)
+            button.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.host_window.windowHandle() is not None:
+            self.host_window.windowHandle().startSystemMove()
+
+
+def make_frameless(window: QWidget, title: str, layout: QVBoxLayout) -> None:
+    """Switches the system title bar off and puts our own on top of `layout` (the window's main vertical layout), with a grip to resize."""
+    window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+    window.setStyleSheet(window.styleSheet() + f"\n{window.__class__.__name__} {{ border: 1px solid #232a3a; }}")
+    layout.insertWidget(0, TitleBar(window, title))
+    grip = QSizeGrip(window)
+    grip.setFixedSize(16, 16)
+    layout.addWidget(grip, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)

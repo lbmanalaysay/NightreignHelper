@@ -31,7 +31,7 @@ import lib.detailed_scaling as detailed_scaling
 PROGRAM_START_TIME: str = datetime.now().strftime("%Y%m%d_%H%M%S")
 if getattr(sys, "frozen", False):
     BASE_PATH = sys._MEIPASS  # type: ignore
-    PROGRAM_DATA_PATH: str = path.join(getenv("LOCALAPPDATA", path.expanduser("~\\AppData\\Local")), PROGRAM_NAME)
+    PROGRAM_DATA_PATH: str = path.join(getenv("LOCALAPPDATA", path.expanduser("~\\AppData\\Local")), DATA_FOLDER_NAME)
 else:
     BASE_PATH = path.dirname(__file__)
     PROGRAM_DATA_PATH: str = path.join(BASE_PATH, "temp")
@@ -54,7 +54,7 @@ pytesseract.environ["TESSDATA_PREFIX"] = TESSDATA_PATH
 
 DEBUG: bool = False
 if __name__ == "__main__":
-    parser = ArgumentParser(description="Run Nightreign Armament Helper Overlay.")
+    parser = ArgumentParser(description="Run Nightreign Helper.")
     parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode.")
     args = parser.parse_args()
     DEBUG = args.debug
@@ -576,7 +576,7 @@ class PanelHost:
     """What the new control panel needs from this program."""
 
     title = PROGRAM_NAME
-    version = VERSION
+    version = APP_VERSION
     icon_path = ICON_PATH
 
     @property
@@ -842,7 +842,7 @@ def create_control_window() -> Toplevel:
 
     version_label = Label(
         control_window,
-        text=f"Version {VERSION}",
+        text=f"Version {APP_VERSION}",
         font=("Arial", 8),
         fg="gray",
         anchor="sw",

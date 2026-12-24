@@ -14,7 +14,7 @@ import numpy as np
 
 from lib.auto_detect import ICON_FAST_MARGIN, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
 from lib.poi_icons import PoiIcons
-from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, load_overrides, nightlord_label
+from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, load_overrides, nightlord_label, hidden_label
 from lib.map_tracker import PERFORMANCE_PRESETS, MapPlacement, MapTracker
 from lib.map_view import (
     DEFAULT_HOTKEYS,
@@ -31,6 +31,7 @@ from lib.map_view import (
 AUTO_ATTEMPTS = 4  # tries to recognize the pattern each time the game map is opened
 MAX_PATTERNS_FOR_OVERLAY = 3  # the overlay is offered when the plotted facts leave this many patterns or fewer
 LOST_AFTER_SECONDS = 2.5  # the game map counts as closed when it was not seen for this long
+VISUAL_KEYS = {"opacity", "dot_size", "font_size"}
 ACTIONS = {
     "toggle_overlay": "Show / hide overlay",
     "next_pattern": "Next pattern",
@@ -40,6 +41,8 @@ ACTIONS = {
     "toggle_edit": "Edit alignment",
     "retry_detect": "Recognize again",
     "toggle_recognition": "Stop / resume recognizing",
+    "toggle_click_mode": "Click mode (hide labels)",
+    "hide_label_at_cursor": "Hide label under the mouse",
 }
 
 
@@ -57,6 +60,10 @@ class MapFeature:
         self.overlay = None  # created on first use (needs the Qt application)
         self.tracker = MapTracker(maps_path, self.settings["preset"])
         self.edit_mode = False
+        self._visual_after = None
+        self._save_after = None
+        self.click_mode = False
+        self.hidden_labels: dict[str, set[str]] = {}  # per pattern: the labels the player took away (the dots stay)
         self.detect_requested = False  # the panel wants to know which map is open even if the overlay is off
         self._lock = Lock()
         self._result: tuple[MapPlacement | None, float] = (None, 0.0)
@@ -116,6 +123,9 @@ class MapFeature:
         return next(iter(maps)) if len(maps) == 1 else ""
 
     def display_pois(self) -> list[dict]:
+        return [p for p in self._pattern_pois() if not hidden_label(p)]
+
+    def _pattern_pois(self) -> list[dict]:
         """
         What the overlay draws: all points of the pattern when it is known (or of the selected one when there are up to 3 left); with
         more patterns left, only the points that all of them have, which are correct whatever the pattern turns out to be.
@@ -174,6 +184,10 @@ class MapFeature:
     # ---- options -------------------------------------------------------------------------------------------------------------------
     def set_option(self, key: str, value) -> None:
         self.settings[key] = value
+        if key in VISUAL_KEYS:  # sliders send many values per second: draw at most every 30 ms and save once the slider rests
+            if self._visual_after is None:
+                self._visual_after = self.root.after(30, self._flush_visual)
+            return
         if key == "preset":
             self.tracker.set_preset(value)
         if key == "nightlord_override":
@@ -195,6 +209,18 @@ class MapFeature:
         self._apply()
         for listener in self.listeners:
             listener()
+        self.save()
+
+    def _flush_visual(self) -> None:
+        self._visual_after = None
+        if self.overlay is not None:
+            self.overlay.set_options(self.options())
+        if self._save_after is not None:
+            self.root.after_cancel(self._save_after)
+        self._save_after = self.root.after(600, self._save_later)
+
+    def _save_later(self) -> None:
+        self._save_after = None
         self.save()
 
     def toggle_option(self, key: str) -> None:
@@ -245,6 +271,40 @@ class MapFeature:
         turning_off = self.settings["overlay_enabled"]
         self._auto_blocked = turning_off  # a manual "off" is respected until the map is closed and opened again
         self.set_option("overlay_enabled", not turning_off)
+
+    def current_seed_id(self) -> str:
+        found = self.candidates()
+        return found[self.index % len(found)]["id"] if found else ""
+
+    def toggle_label(self, key: str) -> None:
+        hidden = self.hidden_labels.setdefault(self.current_seed_id(), set())
+        hidden.symmetric_difference_update({key})
+        self._apply()
+
+    def show_all_labels(self) -> None:
+        self.hidden_labels.pop(self.current_seed_id(), None)
+        self._apply()
+
+    def set_click_mode(self, on: bool) -> None:
+        self.click_mode = on
+        overlay = self.ensure_overlay()
+        overlay.on_label_click = self.toggle_label
+        overlay.set_click_mode(on)
+        if on and not overlay.isVisible():
+            overlay.show()
+        for listener in self.listeners:
+            listener()
+
+    def hide_label_at_cursor(self) -> None:
+        """Hotkey: takes away (or brings back) the label that is under the mouse pointer."""
+        if self.overlay is None or not self.overlay.isVisible():
+            return
+        from PySide6.QtGui import QCursor
+
+        pos = QCursor.pos()
+        key = self.overlay.label_at(pos.x() - self.overlay.x(), pos.y() - self.overlay.y())
+        if key is not None:
+            self.toggle_label(key)
 
     def set_edit(self, on: bool) -> None:
         self.edit_mode = on
@@ -337,6 +397,7 @@ class MapFeature:
         overlay = self.ensure_overlay()
         overlay.set_options(self.options())
         overlay.set_pois(pois)
+        overlay.set_hidden(self.hidden_labels.get(self.current_seed_id(), set()))
         self.tick()
 
     def debug_info(self, placement, fresh: bool) -> dict:
@@ -370,7 +431,7 @@ class MapFeature:
         placement, seen = self._result
         fresh = placement is not None and perf_counter() - seen < LOST_AFTER_SECONDS
         use_placement = None
-        if not s["overlay_enabled"] or not self.overlay.pois:
+        if not s["map_enabled"] or not s["overlay_enabled"] or not self.overlay.pois:
             visible = False
         elif self.edit_mode:
             visible = True
@@ -408,7 +469,7 @@ class MapFeature:
 
     def _wanted(self) -> bool:
         s = self.settings
-        return not self.edit_mode and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
+        return s["map_enabled"] and not self.edit_mode and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
 
     def _track_loop(self) -> None:
         notice_time = 0.0
@@ -613,6 +674,8 @@ class MapFeature:
             "toggle_edit": lambda: self.set_edit(not self.edit_mode),
             "retry_detect": self.retry_detect,
             "toggle_recognition": self.toggle_recognition,
+            "toggle_click_mode": lambda: self.set_click_mode(not self.click_mode),
+            "hide_label_at_cursor": self.hide_label_at_cursor,
         }
 
     def start_inputs(self) -> None:

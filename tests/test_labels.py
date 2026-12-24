@@ -11,11 +11,15 @@ MAPS = os.path.join(os.path.dirname(__file__), "..", "resources", "maps", "maps.
 
 def test_examples_from_the_requirements():
     assert poi_text("minor_base", "X: Small Camp - Caravans and Nobles", "short") == "Caravan"
-    assert poi_text("minor_base", "X: Small Camp - Caravans", "tiny") == "Carvn"
-    assert poi_text("minor_base", "X: Sorcerer's Rise - Fog Door", "tiny") == "Rise"
+    assert poi_text("minor_base", "X: Small Camp - Caravans", "tiny") == "Caravan"
+    assert poi_text("minor_base", "X: Sorcerer's Rise - Fleeing Stump", "tiny") == "Stump"
+    assert poi_text("minor_base", "X: Sorcerer's Rise - Fleeing Stump", "short") == "Fleeing Stump"
+    assert poi_text("minor_base", "X: Sorcerer's Rise - Fleeing Stump", "full") == "SR - Fleeing Stump"
     assert poi_text("minor_base", "X: Difficult Sorcerer's Rise - Imp Statue, Windy Trees, Second Floor", "short") == "Hard Rise"
     assert poi_text("major_base", "X: Ruins - Erdtree Burial Watchdogs", "short") == "Watchdogs"
-    assert poi_text("major_base", "X: Ruins - Erdtree Burial Watchdogs", "tiny") == "Wtchdgs"
+    assert poi_text("major_base", "X: Ruins - Erdtree Burial Watchdogs", "tiny") == "Watchdogs"
+    assert poi_text("major_base", "X: Great Church - Fire Monk", "tiny") == "Monk"
+    assert poi_text("field_boss", "X: Magma Wyrm", "tiny") == "Wyrm"
     assert poi_text("major_base", "X: Ruins - Erdtree Burial Watchdogs", "full") == "Ruins - Erdtree Burial Watchdogs"
 
 

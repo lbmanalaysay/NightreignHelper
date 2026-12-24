@@ -14,7 +14,7 @@ from lib.labels import CATEGORY_COLORS, nightlord_label, poi_text
 from lib.labels import simple_poi
 from lib.map_view import ANY, NOTHING, POI_RADIUS, apply_constraints, filter_seeds, informative_places, seed_value
 from lib.poi_icons import PoiIcons
-from lib.ui_widgets import ACCENT, BG, STYLE, NoScrollComboBox, muted
+from lib.ui_widgets import make_frameless, ACCENT, BG, STYLE, NoScrollComboBox, muted
 
 MAP_SIZE = 1536
 
@@ -146,7 +146,13 @@ class PatternPicker(QWidget):
         self.setWindowTitle("Find pattern")
         self.setStyleSheet(STYLE)
         self.resize(1080, 700)
-        root = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        content = QWidget()
+        root = QHBoxLayout(content)
+        outer.addWidget(content, 1)
+        make_frameless(self, "Find pattern", outer)
         self.canvas = MapCanvas(feature, self.place_clicked)
         root.addWidget(self.canvas, 3)
         side = QVBoxLayout()

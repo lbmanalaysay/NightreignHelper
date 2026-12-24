@@ -1,4 +1,4 @@
-# Nightreign Armament Helper
+# Nightreign Helper
 
 <p align="center">
     <img src="./images/banner.png" style="width:800px;" />
@@ -6,7 +6,7 @@
 
 ## Description
 
-**Nightreign Armament Helper** is an Overlay mod for Elden Ring: Nightreign that is safe to use ONLINE and with EAC ENABLED. It aims to help players choose the best armaments for the character they are using. It does this in a very simple manner, by displaying three separate icons directly on top of the armament's image.
+**Nightreign Helper** (armament helper and map overlay) is an Overlay mod for Elden Ring: Nightreign that is safe to use ONLINE and with EAC ENABLED. It aims to help players choose the best armaments for the character they are using. It does this in a very simple manner, by displaying three separate icons directly on top of the armament's image.
 
 - ✔️: The weapon's stats are a **decent match** for the character's stats.
 - ⭐: The weapon's stats are a **great match** for the character's stats.
@@ -131,7 +131,7 @@ Additionally, you must install [Tesseract-OCR](https://github.com/UB-Mannheim/te
 Lastly, run the following command to compile the program:
 
 ```bash
-pyinstaller --onefile --noconsole --icon=images/icon.ico --add-data "resources;resources" -n NightreignArmamentHelper main.py
+pyinstaller --onefile --noconsole --icon=images/icon.ico --add-data "resources;resources" -n NightreignHelper main.py
 ```
 
 Upon successful completion, you will find the executable in the `dist` folder.
@@ -167,3 +167,9 @@ If you like this project, consider supporting its original author, AfonsoG6, thr
 <p align="center">
     <a href="https://ko-fi.com/afonsog6"><img src="https://cdn.ko-fi.com/cdn/kofi3.png" alt="Buy Me a Coffee at ko-fi.com" width="300" /></a>
 </p>
+
+
+## Notes
+
+- The game must run in **borderless fullscreen** (the overlay and the screen reading do not work with exclusive fullscreen). 16:9 screens (1080p, 1440p, 4K) are expected; other layouts are untested.
+- Versions: 1.x armament helper, 2.x with the map overlay, 3.x with the timer.

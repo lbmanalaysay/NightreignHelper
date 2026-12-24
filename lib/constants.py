@@ -1,4 +1,6 @@
-PROGRAM_NAME = "Nightreign Armament Helper"
+PROGRAM_NAME = "Nightreign Helper"
+DATA_FOLDER_NAME = "Nightreign Armament Helper"  # the folder in %LOCALAPPDATA% keeps its old name, so that the settings and languages of earlier versions are found
+APP_VERSION = "2.1.0"  # what is shown: 1.x armament helper, 2.x with the map overlay, 3.x with the timer. VERSION below is for the saved data
 VERSION = "2.4.1"
 
 TEXT_ORIGINS: list[int] = [
@@ -180,6 +182,11 @@ BUTTON_QUIT_ACTIVE_COLOR = "#304A5C"  # Darker blue
 
 DEFAULT_LANGUAGE: str = "engus"
 
+LANGUAGE_NAMES: dict[str, str] = {
+    "araae": "Arabic", "deude": "German", "engus": "English", "frafr": "French", "itait": "Italian", "jpnjp": "Japanese", "korkr": "Korean",
+    "polpl": "Polish", "porbr": "Portuguese (Brazil)", "rusru": "Russian", "spaar": "Spanish (Latin America)", "spaes": "Spanish (Spain)",
+    "thath": "Thai", "zhocn": "Chinese (Simplified)", "zhotw": "Chinese (Traditional)",
+}
 LANGUAGES: list[str] = [
     "araae",
     "deude",

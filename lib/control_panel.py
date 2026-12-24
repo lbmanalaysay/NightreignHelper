@@ -8,11 +8,12 @@ from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
 from os import path
 
+from lib.constants import LANGUAGE_NAMES
 from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, NIGHTLORD_BOSS, nightlord_label
 from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
-from lib.ui_widgets import NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
+from lib.ui_widgets import make_frameless, NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 # In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
 MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo")
@@ -102,7 +103,7 @@ class ControlPanel(QWidget):
         if host.icon_path:
             self.setWindowIcon(QIcon(host.icon_path))
         self.setStyleSheet(STYLE)
-        self.resize(420, 780)
+        self.resize(420, 820)
         self.setMinimumWidth(380)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -110,6 +111,7 @@ class ControlPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
+        make_frameless(self, f"{self.host.title}   v{self.host.version}", outer)
         page = QWidget()
         scroll.setWidget(page)
         col = QVBoxLayout(page)
@@ -131,17 +133,23 @@ class ControlPanel(QWidget):
 
     # ---- building ------------------------------------------------------------------------------------------------------------------
     def _header(self, col) -> None:
-        row = QHBoxLayout()
-        title = QLabel(self.host.title)
-        title.setProperty("title", True)
-        row.addWidget(title, 1)
-        self.version_label = muted(QLabel(f"v{self.host.version}"))
-        row.addWidget(self.version_label)
-        col.addLayout(row)
+        self.version_label = QLabel()  # the version is shown in the title bar
         buttons = QHBoxLayout()
-        self.enable_switch = ToggleRow("Overlay detection", "Reads items on the inventory and loot screens")
-        self.enable_switch.changed.connect(lambda _on: self.host.toggle_enabled())
-        buttons.addWidget(self.enable_switch, 1)
+        detection = QVBoxLayout()
+        detection.addWidget(QLabel("Overlay detection"))
+        checks = QHBoxLayout()
+        self.arm_box = QCheckBox("Armaments")
+        self.arm_box.setToolTip("Reads items on the inventory and loot screens")
+        self.arm_box.toggled.connect(lambda _on: self.host.toggle_enabled())
+        self.map_box = QCheckBox("Map")
+        self.map_box.setToolTip("Recognizes the map and draws the overlay on it")
+        self.map_box.toggled.connect(lambda on: self.feature.set_option("map_enabled", on))
+        checks.addWidget(self.arm_box)
+        checks.addWidget(self.map_box)
+        checks.addStretch(1)
+        detection.addLayout(checks)
+        detection.addWidget(muted(QLabel("Works only with the game in borderless fullscreen")))
+        buttons.addLayout(detection, 1)
         quit_button = QPushButton("Quit")
         quit_button.setProperty("danger", True)
         quit_button.clicked.connect(self.host.quit)
@@ -166,10 +174,16 @@ class ControlPanel(QWidget):
         self.character_combo.addItems(self.host.characters())
         self.character_combo.activated.connect(lambda _i: self.host.select_character(self.character_combo.currentText()))
         grid.addWidget(self.character_combo, 0, 1)
+        grid.setColumnStretch(1, 1)
+        holder = QWidget()
+        holder.setLayout(grid)
+        section.add_summary(holder)  # the character stays visible when the section is collapsed
+        grid = QGridLayout()
         grid.addWidget(QLabel("Language"), 1, 0)
         self.language_combo = NoScrollComboBox()
-        self.language_combo.addItems(self.host.languages)
-        self.language_combo.activated.connect(lambda _i: self.host.select_language(self.language_combo.currentText()))
+        for code in self.host.languages:
+            self.language_combo.addItem(LANGUAGE_NAMES.get(code, code), code)
+        self.language_combo.activated.connect(lambda _i: self.host.select_language(self.language_combo.currentData()))
         grid.addWidget(self.language_combo, 1, 1)
         grid.setColumnStretch(1, 1)
         holder = QWidget()
@@ -184,7 +198,6 @@ class ControlPanel(QWidget):
         section = Section("Map overlay", expanded=False)
         more = Section("More options: look, alignment, debug", expanded=False)
         self.map_section = section
-        section.add(muted(QLabel("1. Choose the Nightlord and the map type (or leave them on Automatic)")))
         top = QGridLayout()
         top.setColumnStretch(1, 1)
         top.addWidget(QLabel("Nightlord"), 0, 0)
@@ -205,25 +218,30 @@ class ControlPanel(QWidget):
             self.map_combo.addItem(MAP_NAMES[map_id], map_id)
         self.map_combo.activated.connect(lambda _i: f.set_option("map_override", self.map_combo.currentData()))
         top.addWidget(self.map_combo, 1, 1)
-        top.addWidget(QLabel("Recognition"), 2, 0)
+        mode_row = QGridLayout()
+        mode_row.setColumnStretch(1, 1)
+        mode_row.addWidget(QLabel("Recognition"), 0, 0)
         self.mode_combo = NoScrollComboBox()
         self.mode_combo.addItem("Fast", "fast")
         self.mode_combo.addItem("Reliable", "reliable")
         self.mode_combo.setToolTip("Fast checks the 2-3 most telling buildings first (all of them if that is not clear). Reliable always compares all buildings.")
         self.mode_combo.activated.connect(lambda _i: f.set_option("recognition_mode", self.mode_combo.currentData()))
-        top.addWidget(self.mode_combo, 2, 1)
+        mode_row.addWidget(self.mode_combo, 0, 1)
+        mode_holder = QWidget()
+        mode_holder.setLayout(mode_row)
+        section.add(mode_holder)
         holder = QWidget()
         holder.setLayout(top)
-        section.add(holder)
+        section.add_summary(holder)  # Nightlord, map type and the pattern found stay visible when the section is collapsed
         section.add(muted(QLabel("2. Spawn point and buildings: automatic, or click them in Find pattern")))
         self.pattern_label = QLabel("")
         self.pattern_label.setWordWrap(True)
         self.pattern_label.setStyleSheet("font-weight: 700;")
-        section.add(self.pattern_label)
+        section.add_summary(self.pattern_label)
         self.night_label = QLabel("")
         self.night_label.setStyleSheet("color: #ffffff; font-weight: 600;")
         self.night_label.setWordWrap(True)
-        section.add(self.night_label)
+        section.add_summary(self.night_label)
         self.status_label = muted(QLabel(""))
         self.status_label.setWordWrap(True)
         section.add(self.status_label)
@@ -247,6 +265,11 @@ class ControlPanel(QWidget):
         again.setToolTip("Reads the map, Nightlord, spawn point and icons again (also a hotkey)")
         again.clicked.connect(f.retry_detect)
         row2.addWidget(again, 1)
+        self.click_button = QPushButton("Click mode")
+        self.click_button.setCheckable(True)
+        self.click_button.setToolTip("Lets you click labels on the map to take them away or bring them back (hotkey: Ctrl+Alt+C, or Ctrl+Alt+H over a label)")
+        self.click_button.clicked.connect(lambda on: f.set_click_mode(on))
+        row2.addWidget(self.click_button, 1)
         holder2 = QWidget()
         holder2.setLayout(row2)
         section.add(holder2)
@@ -254,6 +277,9 @@ class ControlPanel(QWidget):
         snapshot.setToolTip("Saves the picture the recognition saw and a log, for troubleshooting")
         snapshot.clicked.connect(self.save_debug)
         more.add(snapshot)
+        show_all = QPushButton("Show all hidden labels again")
+        show_all.clicked.connect(f.show_all_labels)
+        more.add(show_all)
         self.debug_label = muted(QLabel(""))
         more.add(self.debug_label)
         self.overlay_switch = ToggleRow("Show overlay", "Dots and labels over the game's map (needs 3 patterns or fewer)")
@@ -382,14 +408,19 @@ class ControlPanel(QWidget):
 
     def refresh(self) -> None:
         state = self.host.state()
-        self.enable_switch.set_value(state["enabled"])
+        for box, value in ((self.arm_box, state["enabled"]), (self.map_box, bool(self.feature.settings["map_enabled"]))):
+            if box.isChecked() != value:
+                box.blockSignals(True)
+                box.setChecked(value)
+                box.blockSignals(False)
         self.character_detection.set_value(state["character_detection"])
         self.advanced.set_value(state["advanced"])
         self.detailed.set_value(state["detailed"])
         self.debug.set_value(state["debug"])
-        for combo, value in ((self.character_combo, state["character"]), (self.language_combo, state["language"])):
-            if combo.currentText() != value and not combo.view().isVisible():
-                index = combo.findText(value)
+        for combo, value, by_data in ((self.character_combo, state["character"], False), (self.language_combo, state["language"], True)):
+            current = combo.currentData() if by_data else combo.currentText()
+            if current != value and not combo.view().isVisible():
+                index = combo.findData(value) if by_data else combo.findText(value)
                 if index >= 0:
                     combo.blockSignals(True)
                     combo.setCurrentIndex(index)
@@ -416,6 +447,7 @@ class ControlPanel(QWidget):
         for key, row in self.toggles.items():
             row.set_value(s[key])
         self.edit_switch.set_value(f.edit_mode)
+        self.click_button.setChecked(f.click_mode)
         self.nudge_holder.setVisible(f.edit_mode)
         self.level_combo.setCurrentIndex(max(0, self.level_combo.findData(s["label_level"])))
         self.map_combo.setCurrentIndex(max(0, self.map_combo.findData(s["map_override"])))

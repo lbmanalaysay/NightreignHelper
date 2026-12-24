@@ -64,7 +64,12 @@ def _label_positions(dot_x: float, dot_y: float, radius: float, width: float, he
         yield dot_x - d * 0.75 - width, dot_y + d * 0.75, step  # lower left
 
 
-def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: float, options: OverlayOptions, screen_height: int) -> int:
+def poi_key(poi: dict) -> str:
+    return f"{round(poi['x'])},{round(poi['y'])}"
+
+
+def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: float, options: OverlayOptions, screen_height: int,
+               hidden: frozenset | set = frozenset(), show_hidden: bool = False, rects_out: list | None = None) -> int:
     """
     Draws all dots, then the labels. Every label looks for a free place around its dot (right, left, above, below, the corners, then further
     away with a thin line to its dot), so that labels do not cover each other or other dots; a label is only left out if nothing is free.
@@ -128,6 +133,14 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
         if not chosen:
             continue
         text, rect, step = chosen
+        key = poi_key(poi)
+        if rects_out is not None:
+            rects_out.append((rect, key))
+        faded = key in hidden
+        if faded and not show_hidden:  # the player took this label away: the dot stays, the text is gone
+            placed.append(rect.adjusted(-2, -1, 2, 1))
+            continue
+        painter.setOpacity(options.opacity * (0.35 if faded else 1.0))
         placed.append(rect.adjusted(-2, -1, 2, 1))
         if step:  # a thin line from the dot to a label that had to move away
             nearest = QPointF(min(max(sx, rect.left()), rect.right()), min(max(sy, rect.top()), rect.bottom()))
@@ -160,6 +173,10 @@ class MapOverlay(QWidget):
         self.placement: tuple[float, float, float] | None = None  # (scale, x, y) from the tracker; None = use the calibration
         self.edit_mode = False
         self._drag_from: QPointF | None = None
+        self.hidden: set[str] = set()  # keys of the labels the player took away
+        self.click_mode = False
+        self.on_label_click = None  # callback(key) in click mode
+        self.label_rects: list[tuple[QRectF, str]] = []
         self.night_lines: list[str] = []  # white text next to the Nightlord icon of the game's map screen
         self.debug: dict | None = None  # {"rects": [(name, (x0, y0, x1, y1), "#rrggbb")], "frame": (x, y, w, h) | None, "text": str}
         self.resize(*screen_size)
@@ -196,8 +213,29 @@ class MapOverlay(QWidget):
     def set_locked(self, locked: bool) -> None:
         """Locked: clicks pass through to the game. Unlocked (edit mode): the overlay takes the mouse so it can be moved and resized."""
         self.edit_mode = not locked
-        self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, locked)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, locked)
+        self._update_input()
+
+    def set_click_mode(self, on: bool) -> None:
+        """Click mode: the overlay takes the mouse, so that a click on a label takes it away (or brings it back)."""
+        self.click_mode = on
+        self._update_input()
+
+    def set_hidden(self, hidden: set[str]) -> None:
+        if hidden != self.hidden:
+            self.hidden = set(hidden)
+            self.update()
+
+    def label_at(self, x: float, y: float) -> str | None:
+        point = QPointF(x, y)
+        for rect, key in self.label_rects:
+            if rect.adjusted(-4, -3, 4, 3).contains(point):
+                return key
+        return None
+
+    def _update_input(self) -> None:
+        passthrough = not (self.edit_mode or self.click_mode)
+        self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, passthrough)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, passthrough)
         if self.isVisible():
             self.show()  # changing window flags hides the window
         self.update()
@@ -218,6 +256,11 @@ class MapOverlay(QWidget):
 
     # ---- editing with the mouse ----------------------------------------------------------------------------------------------------
     def mousePressEvent(self, event):
+        if self.click_mode and not self.edit_mode:
+            key = self.label_at(event.position().x(), event.position().y())
+            if key is not None and self.on_label_click:
+                self.on_label_click(key)
+            return
         if self.edit_mode:
             self._drag_from = event.position()
 
@@ -285,7 +328,13 @@ class MapOverlay(QWidget):
         painter.fillRect(self.rect(), Qt.GlobalColor.transparent)  # no background at all
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         scale, x, y = self.current()
-        paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1])
+        self.label_rects = []
+        paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1], self.hidden, self.click_mode, self.label_rects)
+        if self.click_mode:
+            painter.setOpacity(1.0)
+            painter.setFont(QFont(self.options.font_family or "Segoe UI", 12))
+            painter.setPen(QColor(255, 255, 255, 230))
+            painter.drawText(20, 30, "Click mode: click a label to take it away or bring it back. Press the hotkey again to go on playing.")
         if self.night_lines and self.options.show_labels:
             self._paint_night_lines(painter)
         if self.debug:

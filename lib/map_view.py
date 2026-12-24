@@ -121,6 +121,8 @@ DEFAULT_HOTKEYS: dict[str, str] = {
     "toggle_edit": "<ctrl>+<alt>+e",
     "retry_detect": "<ctrl>+<alt>+r",
     "toggle_recognition": "<ctrl>+<alt>+p",
+    "toggle_click_mode": "<ctrl>+<alt>+c",
+    "hide_label_at_cursor": "<ctrl>+<alt>+h",
 }
 # Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
 DEFAULT_PAD_HOTKEYS: dict[str, str] = {
@@ -130,6 +132,8 @@ DEFAULT_PAD_HOTKEYS: dict[str, str] = {
     "toggle_labels": "pad:back+dpad_down",
     "retry_detect": "pad:back+y",
     "toggle_recognition": "pad:back+x",
+    "toggle_click_mode": "",
+    "hide_label_at_cursor": "",
 }
 
 
@@ -156,6 +160,7 @@ def default_settings() -> dict:
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,
     "debug_view": False,  # draw the detection areas on the overlay
+    "map_enabled": True,  # the "Map" checkbox next to Overlay detection
     "recognition_mode": "fast",  # fast: check the 2-3 most telling buildings first; reliable: always compare all of them
     "font_family": "Segoe UI",
     "font_bold": True,
