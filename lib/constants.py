@@ -1,6 +1,6 @@
 PROGRAM_NAME = "Nightreign Helper"
 DATA_FOLDER_NAME = "Nightreign Armament Helper"  # the folder in %LOCALAPPDATA% keeps its old name, so that the settings and languages of earlier versions are found
-APP_VERSION = "2.1.0"  # what is shown: 1.x armament helper, 2.x with the map overlay, 3.x with the timer. VERSION below is for the saved data
+APP_VERSION = "3.0.0"  # what is shown: 1.x armament helper, 2.x with the map overlay, 3.x with the timer. VERSION below is for the saved data
 VERSION = "2.4.1"
 
 TEXT_ORIGINS: list[int] = [

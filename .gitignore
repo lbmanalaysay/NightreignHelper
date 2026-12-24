@@ -17,3 +17,4 @@ Tesseract-OCR/*
 !Tesseract-OCR/tessdata
 
 .patch
+Create Exe.bat

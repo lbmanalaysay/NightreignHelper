@@ -123,6 +123,11 @@ DEFAULT_HOTKEYS: dict[str, str] = {
     "toggle_recognition": "<ctrl>+<alt>+p",
     "toggle_click_mode": "<ctrl>+<alt>+c",
     "hide_label_at_cursor": "<ctrl>+<alt>+h",
+    "timer_start": "<ctrl>+<alt>+t",
+    "timer_plus": "<ctrl>+<alt>+<up>",
+    "timer_minus": "<ctrl>+<alt>+<down>",
+    "timer_reset": "<ctrl>+<alt>+<backspace>",
+    "toggle_timer": "",
 }
 # Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
 DEFAULT_PAD_HOTKEYS: dict[str, str] = {
@@ -134,6 +139,11 @@ DEFAULT_PAD_HOTKEYS: dict[str, str] = {
     "toggle_recognition": "pad:back+x",
     "toggle_click_mode": "",
     "hide_label_at_cursor": "",
+    "timer_start": "",
+    "timer_plus": "",
+    "timer_minus": "",
+    "timer_reset": "",
+    "toggle_timer": "",
 }
 
 

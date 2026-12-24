@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QColor, QFont, QIcon
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
@@ -120,6 +120,7 @@ class ControlPanel(QWidget):
         self._header(col)
         self._armament(col)
         self._map(col)
+        self._timer_section(col)
         self._controls(col)
         col.addStretch(1)
         self.refreshers: list = []
@@ -367,6 +368,107 @@ class ControlPanel(QWidget):
         more.add(holder)
         col.addWidget(section)
         col.addWidget(more)
+
+    def _timer_section(self, col) -> None:
+        from lib.timer_feature import MARKS
+
+        t = self.feature.timer
+        s = t.settings
+        section = Section("Ring timer", expanded=False)
+        self.timer_status = QLabel("")
+        section.add_summary(self.timer_status)
+        row = QHBoxLayout()
+        for text, call in (("Day starts now", lambda: t.start(how="manual")), ("-1 s", lambda: t.adjust(-1)), ("+1 s", lambda: t.adjust(1)), ("Reset", t.stop)):
+            b = QPushButton(text)
+            b.clicked.connect(call)
+            row.addWidget(b)
+        holder = QWidget()
+        holder.setLayout(row)
+        section.add_summary(holder)
+        section.add(muted(QLabel("Press 'Day starts now' when a day begins if automatic detection does not. +/-1 s corrects an offset; every game message that is read corrects it again.")))
+        self.timer_toggles = {}
+        for key, text, hint in (
+            ("show", "Show timer", "Always on top of the game"),
+            ("auto", "Read the game messages", "Starts and corrects the timer from the on-screen messages"),
+            ("show_event_window", "Map event window", "A reminder of when a map event may start (not guaranteed)"),
+            ("reset_map_after_day_2", "Clear the map after Day 2", "Resets the pattern and hides the overlay when the final ring closes"),
+        ):
+            toggle = ToggleRow(text, hint)
+            toggle.set_value(bool(s[key]))
+            toggle.changed.connect(lambda on, k=key: t.set_option(k, on))
+            section.add(toggle)
+            self.timer_toggles[key] = toggle
+        section.add(muted(QLabel("Warn before:")))
+        chips = QHBoxLayout()
+        self.timer_marks = {}
+        for key, _sec, _name, short in MARKS:
+            box = QCheckBox(short)
+            box.setChecked(key in s["targets"])
+            box.toggled.connect(lambda on, k=key: t.set_option("targets", [m for m, *_r in MARKS if (m == k and on) or (m != k and m in t.settings["targets"])]))
+            chips.addWidget(box)
+            self.timer_marks[key] = box
+        holder = QWidget()
+        holder.setLayout(chips)
+        section.add(holder)
+        for i, level in enumerate(s["levels"]):
+            line = QHBoxLayout()
+            on = QCheckBox(f"Warning {i + 1}")
+            on.setChecked(level["on"])
+            on.toggled.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("on", v), t.set_option("levels", t.settings["levels"])))
+            seconds = QSpinBox()
+            seconds.setRange(1, 600)
+            seconds.setSuffix(" s before")
+            seconds.setValue(level["seconds"])
+            seconds.valueChanged.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("seconds", v), t.set_option("levels", t.settings["levels"])))
+            beeps = QComboBox()
+            beeps.addItems(["1 beep", "2 beeps", "3 beeps"])
+            beeps.setCurrentIndex(max(0, min(2, level["beeps"] - 1)))
+            beeps.currentIndexChanged.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("beeps", v + 1), t.set_option("levels", t.settings["levels"])))
+            for w in (on, seconds, beeps):
+                line.addWidget(w)
+            holder = QWidget()
+            holder.setLayout(line)
+            section.add(holder)
+        volume = SliderRow("Volume", 0, 100, "%")
+        volume.set_value(s["volume"])
+        volume.changed.connect(lambda v: t.set_option("volume", v))
+        section.add(volume)
+        sound = QHBoxLayout()
+        self.timer_sound = QLabel(path.basename(s["sound"]) if s["sound"] else "Default beep")
+        pick = QPushButton("Browse…")
+        default = QPushButton("Default")
+        test = QPushButton("Test")
+
+        def choose():
+            name, _f = QFileDialog.getOpenFileName(self, "Warning sound", "", "Sound (*.wav)")
+            if name:
+                t.set_option("sound", name)
+                self.timer_sound.setText(path.basename(name))
+
+        pick.clicked.connect(choose)
+        default.clicked.connect(lambda: (t.set_option("sound", ""), self.timer_sound.setText("Default beep")))
+        test.clicked.connect(t.test_sound)
+        for w in (self.timer_sound, pick, default, test):
+            sound.addWidget(w)
+        holder = QWidget()
+        holder.setLayout(sound)
+        section.add(holder)
+        opacity = SliderRow("Opacity", 20, 100, "%")
+        opacity.set_value(s["opacity"])
+        opacity.changed.connect(lambda v: t.set_option("opacity", v))
+        section.add(opacity)
+        self.timer_edit = QPushButton("Move / resize the timer")
+        self.timer_edit.setCheckable(True)
+        self.timer_edit.setToolTip("Drag the timer with the mouse, resize with the mouse wheel, then click again")
+        self.timer_edit.toggled.connect(t.set_edit)
+        section.add(self.timer_edit)
+        t.listeners.append(self.refresh_timer)
+        self.refresh_timer()
+        col.addWidget(section)
+
+    def refresh_timer(self) -> None:
+        t = self.feature.timer
+        self.timer_status.setText(t.status_text())
 
     def _controls(self, col) -> None:
         section = Section("Hotkeys and controller", expanded=False)

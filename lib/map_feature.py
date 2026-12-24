@@ -43,6 +43,11 @@ ACTIONS = {
     "toggle_recognition": "Stop / resume recognizing",
     "toggle_click_mode": "Click mode (hide labels)",
     "hide_label_at_cursor": "Hide label under the mouse",
+    "timer_start": "Timer: the day starts now",
+    "timer_plus": "Timer: +1 second",
+    "timer_minus": "Timer: -1 second",
+    "timer_reset": "Timer: reset",
+    "toggle_timer": "Timer: show / hide",
 }
 
 
@@ -77,6 +82,9 @@ class MapFeature:
         self.poi_icons = PoiIcons(maps_path)
         self.scorer = IconScorer(self.poi_icons)
         self.data_path = data_path
+        from lib.timer_feature import TimerFeature
+
+        self.timer = TimerFeature(self)
         self.auto_state = "idle"  # idle (map not open), looking, found, unclear
         self.auto_details: list[str] = []  # what each recognition step found, for the panel and the log
         self._auto_blocked = False  # the player turned the overlay off: recognition does not turn it on again until the map is reopened
@@ -154,6 +162,16 @@ class MapFeature:
         self.unpin()
         self.settings["criteria"][field] = value
         self.index = 0
+        self.changed()
+
+    def reset_session(self) -> None:
+        """A run is over: forget the pattern and hide the overlay (called by the timer after the final ring of Day 2)."""
+        self.unpin()
+        self.reset_criteria()
+        self.settings["overlay_enabled"] = False
+        self._auto_blocked = False
+        self.auto_state = "idle"
+        self.auto_info = ""
         self.changed()
 
     def reset_criteria(self) -> None:
@@ -418,6 +436,7 @@ class MapFeature:
 
     def tick(self) -> None:
         """Decides every 40 ms whether the overlay is visible and where the map is."""
+        self.timer.tick()
         if self._auto_pending is not None:
             self._apply_auto()
         for listener in self.listeners:
@@ -456,6 +475,7 @@ class MapFeature:
         self._grab = grab
         self._thread = Thread(target=self._track_loop, daemon=True)
         self._thread.start()
+        self.timer.start_reading()
         self._tick_loop()
 
     def _tick_loop(self) -> None:
@@ -676,6 +696,7 @@ class MapFeature:
             "toggle_recognition": self.toggle_recognition,
             "toggle_click_mode": lambda: self.set_click_mode(not self.click_mode),
             "hide_label_at_cursor": self.hide_label_at_cursor,
+            **self.timer.actions(),
         }
 
     def start_inputs(self) -> None:
@@ -713,6 +734,9 @@ class MapFeature:
 
     def stop(self) -> None:
         self._stop.set()
+        self.timer.stop_reading()
+        if self.timer.overlay is not None:
+            self.timer.overlay.close()
         if self._thread is not None:
             self._thread.join(timeout=1.5)
         try:

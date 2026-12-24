@@ -173,3 +173,6 @@ If you like this project, consider supporting its original author, AfonsoG6, thr
 
 - The game must run in **borderless fullscreen** (the overlay and the screen reading do not work with exclusive fullscreen). 16:9 screens (1080p, 1440p, 4K) are expected; other layouts are untested.
 - Versions: 1.x armament helper, 2.x with the map overlay, 3.x with the timer.
+
+## Ring timer (3.0.0)
+A small always-on-top timer counts down to the next ring event of each day (ring 1 closed, final ring closed; ring starts optional), shows the window in which a map event may start, and beeps at up to 3 configurable warnings (yellow, orange, red). It starts and corrects itself by reading the "tide grows stronger" / "rains gather" messages on screen, or press **Ctrl+Alt+T** when a day starts (Ctrl+Alt+Up/Down = +/-1 s). After the final ring of Day 2 the map overlay is cleared.
