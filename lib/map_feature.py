@@ -30,7 +30,7 @@ from lib.map_view import (
 
 AUTO_ATTEMPTS = 4  # tries to recognize the pattern each time the game map is opened
 MAX_PATTERNS_FOR_OVERLAY = 3  # the overlay is offered when the plotted facts leave this many patterns or fewer
-LOST_AFTER_SECONDS = 1.2  # the game map counts as closed when it was not seen for this long
+LOST_AFTER_SECONDS = 2.5  # the game map counts as closed when it was not seen for this long
 ACTIONS = {
     "toggle_overlay": "Show / hide overlay",
     "next_pattern": "Next pattern",
@@ -39,6 +39,7 @@ ACTIONS = {
     "cycle_label_level": "Label length",
     "toggle_edit": "Edit alignment",
     "retry_detect": "Recognize again",
+    "toggle_recognition": "Stop / resume recognizing",
 }
 
 
@@ -221,6 +222,7 @@ class MapFeature:
         return OverlayOptions(
             label_level=s["label_level"], show_labels=s["show_labels"], dot_size=float(s["dot_size"]), font_size=float(s["font_size"]),
             opacity=max(0.1, min(1.0, s["opacity"] / 100)), categories=s["categories"], colors=s["colors"], overrides=self.overrides,
+            font_family=s["font_family"], font_bold=bool(s["font_bold"]),
         )
 
     # ---- overlay -------------------------------------------------------------------------------------------------------------------
@@ -297,6 +299,26 @@ class MapFeature:
             text += "\n" + "\n".join(self.auto_details)
         return text
 
+    def toggle_recognition(self) -> None:
+        """Stops the automatic recognition (the tracking of zoom and scrolling goes on), or starts it again with a fresh try."""
+        on = not self.settings["auto_identify"]
+        self.set_option("auto_identify", on)
+        if on:
+            self.retry_detect()
+        else:
+            self.auto_state = "idle"
+        for listener in self.listeners:
+            listener()
+
+    def night_lines(self) -> list[str]:
+        """['Night 1: Boss', 'Night 2: Boss'] when all the remaining patterns agree on them."""
+        found = self.candidates()
+        lines = []
+        for n in (1, 2):
+            bosses = {seed_value(s, f"night{n}.boss") for s in found}
+            lines.append(f"Night {n}: {next(iter(bosses))}" if len(bosses) == 1 else "")
+        return [line for line in lines if line]
+
     def retry_detect(self) -> None:
         """Starts the recognition again (also bound to a hotkey)."""
         self._retry = True
@@ -359,6 +381,7 @@ class MapFeature:
         else:
             visible = True
         self.overlay.set_placement(use_placement)
+        self.overlay.set_night_lines(self.night_lines() if visible and s["show_labels"] else [])
         self.overlay.set_debug(self.debug_info(placement, fresh) if s.get("debug_view") else None)
         if s.get("debug_view"):
             visible = True
@@ -580,6 +603,7 @@ class MapFeature:
             "cycle_label_level": self.cycle_label_level,
             "toggle_edit": lambda: self.set_edit(not self.edit_mode),
             "retry_detect": self.retry_detect,
+            "toggle_recognition": self.toggle_recognition,
         }
 
     def start_inputs(self) -> None:

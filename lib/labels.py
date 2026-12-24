@@ -41,11 +41,12 @@ CATEGORY_COLORS: dict[str, str] = {
     "boss": "#ff6e66",
     "field_boss": "#ff9fb2",
     "rotted_woods": "#d2ad84",
-    "other": "#ffffff",
+    "night_circle": "#ffffff",
+    "other": "#d9dee8",
 }
 CATEGORY_NAMES: dict[str, str] = {
     "spawn": "Spawn", "castle": "Castle", "major_base": "Major bases", "minor_base": "Minor bases", "evergaol": "Evergaols",
-    "boss": "Arena bosses", "field_boss": "Field bosses", "rotted_woods": "Rotted woods", "other": "Other",
+    "boss": "Arena bosses", "field_boss": "Field bosses", "rotted_woods": "Rotted woods", "night_circle": "Night circles", "other": "Other",
 }
 
 
@@ -121,6 +122,15 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
         return "Spawn" if level != "full" else f"Spawn: {value.removeprefix('Spawn: ')}"
     if level == "full":
         return value
+    if category == "night_circle":  # "1. Tibia Mariner" -> "N1 Tibia Mariner", shortened when needed
+        number, _, boss = value.partition(". ")
+        limit = 20 if level == "short" else 14
+        words = [w for w in boss.split() if w.lower() not in _FILLER]
+        text = f"N{number} {' '.join(words)}"
+        while len(text) > limit and len(words) > 1:
+            words.pop()
+            text = f"N{number} {' '.join(words)}"
+        return text[:limit]
     kind, _, detail = value.partition(" - ")
     detail = detail or kind
     for key in (value, detail):  # an override can be written with the full value or with its detail ("Watchdogs" in "Ruins - Watchdogs")

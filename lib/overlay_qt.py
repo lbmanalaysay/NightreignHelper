@@ -26,6 +26,8 @@ class OverlayOptions:
     dot_size: float = 5.0  # radius in pixels at 1080p
     font_size: float = 11.0  # points-ish at 1080p
     opacity: float = 1.0
+    font_family: str = "Segoe UI"
+    font_bold: bool = True
     categories: dict = field(default_factory=dict)  # category -> bool, missing means shown
     colors: dict = field(default_factory=dict)  # category -> "#rrggbb" overrides
     overrides: dict = field(default_factory=dict)  # label overrides from label_overrides.json
@@ -45,7 +47,7 @@ def category_shown(options: OverlayOptions, category: str) -> bool:
     return bool(options.categories.get(category, True))
 
 
-CATEGORY_PRIORITY = ["spawn", "boss", "field_boss", "evergaol", "castle", "major_base", "minor_base", "rotted_woods", "other"]
+CATEGORY_PRIORITY = ["spawn", "night_circle", "boss", "field_boss", "evergaol", "castle", "major_base", "minor_base", "rotted_woods", "other"]
 
 
 def _label_positions(dot_x: float, dot_y: float, radius: float, width: float, height: float, gap: float):
@@ -70,9 +72,9 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
     """
     unit = screen_height / BASE_UNIT_HEIGHT
     radius = options.dot_size * unit
-    font = QFont("Segoe UI", 1)
+    font = QFont(options.font_family or "Segoe UI", 1)
     font.setPixelSize(max(8, round(options.font_size * 1.35 * unit)))
-    font.setBold(True)
+    font.setBold(options.font_bold)
     painter.setFont(font)
     metrics = QFontMetricsF(font)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -86,6 +88,16 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
             continue
         sx, sy = poi["x"] * scale + x, poi["y"] * scale + y
         color = QColor(options.colors.get(category) or CATEGORY_COLORS.get(category, "#ffffff"))
+        if category == "night_circle":  # a bigger ring, not filled: the center of the circle where the night boss waits
+            ring = max(10 * unit, 50 * scale)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(0, 0, 0, 200), max(4.0, 4.5 * unit)))
+            painter.drawEllipse(QPointF(sx, sy), ring, ring)
+            painter.setPen(QPen(color, max(2.0, 2.4 * unit)))
+            painter.drawEllipse(QPointF(sx, sy), ring, ring)
+            placed.append(QRectF(sx - 3, sy - 3, 6, 6))
+            shown.append((poi, sx, sy, color))
+            continue
         painter.setPen(QPen(QColor(0, 0, 0, 230), max(1.5, 1.8 * unit)))
         painter.setBrush(color)
         painter.drawEllipse(QPointF(sx, sy), radius, radius)
@@ -148,6 +160,7 @@ class MapOverlay(QWidget):
         self.placement: tuple[float, float, float] | None = None  # (scale, x, y) from the tracker; None = use the calibration
         self.edit_mode = False
         self._drag_from: QPointF | None = None
+        self.night_lines: list[str] = []  # white text next to the Nightlord icon of the game's map screen
         self.debug: dict | None = None  # {"rects": [(name, (x0, y0, x1, y1), "#rrggbb")], "frame": (x, y, w, h) | None, "text": str}
         self.resize(*screen_size)
         self.move(0, 0)
@@ -164,6 +177,11 @@ class MapOverlay(QWidget):
     def set_placement(self, placement: tuple[float, float, float] | None) -> None:
         if placement != self.placement:
             self.placement = placement
+            self.update()
+
+    def set_night_lines(self, lines: list[str]) -> None:
+        if lines != self.night_lines:
+            self.night_lines = lines
             self.update()
 
     def set_debug(self, debug: dict | None) -> None:
@@ -217,6 +235,28 @@ class MapOverlay(QWidget):
             self.nudge(zoom=1.01 if event.angleDelta().y() > 0 else 1 / 1.01)
 
     # ---- drawing -------------------------------------------------------------------------------------------------------------------
+    def _paint_night_lines(self, painter: QPainter) -> None:
+        """'Night 1: boss' and 'Night 2: boss' in white, to the right of the Nightlord icon (bottom left of the game's map panel)."""
+        width, height = self.screen_size
+        unit = height / BASE_UNIT_HEIGHT
+        font = QFont(self.options.font_family or "Segoe UI", 1)
+        font.setPixelSize(max(10, round(self.options.font_size * 1.5 * unit)))
+        font.setBold(self.options.font_bold)
+        painter.setFont(font)
+        metrics = QFontMetricsF(font)
+        x = 1090 * unit + (width - 1920 * unit) / 2 + 160 * unit  # the panel starts at x=1090 (1080p); the icon is about 150 px wide
+        y = (165 + 640) * unit
+        painter.setOpacity(1.0)
+        for i, line in enumerate(self.night_lines):
+            path = QPainterPath()
+            path.addText(x, y + i * metrics.height() * 1.15 + metrics.ascent(), font, line)
+            painter.setPen(QPen(QColor(0, 0, 0, 235), max(2.5, 3.0 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(path)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawPath(path)
+
     def _paint_debug(self, painter: QPainter) -> None:
         """Debug view: the places that are read, where the tracker thinks the map is, and what the detection says."""
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -246,6 +286,8 @@ class MapOverlay(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         scale, x, y = self.current()
         paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1])
+        if self.night_lines and self.options.show_labels:
+            self._paint_night_lines(painter)
         if self.debug:
             self._paint_debug(painter)
         if self.edit_mode:  # a thin frame so the player can see the window while editing; it never shows in locked mode

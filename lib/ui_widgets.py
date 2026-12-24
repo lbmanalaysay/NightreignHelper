@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractButton, QComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
 
 BG = "#11141b"
 CARD = "#1a1f2a"
@@ -60,6 +60,13 @@ STYLE = _BASE + _CONTROLS + _inside_cards(_CONTROLS)
 
 class NoScrollComboBox(QComboBox):
     """A drop-down that the mouse wheel does not change: the wheel scrolls the window instead."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class NoScrollFontComboBox(QFontComboBox):
+    """The list of the fonts installed on the computer; the mouse wheel does not change it."""
 
     def wheelEvent(self, event):
         event.ignore()

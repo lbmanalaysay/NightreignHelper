@@ -120,6 +120,7 @@ DEFAULT_HOTKEYS: dict[str, str] = {
     "cycle_label_level": "<ctrl>+<alt>+k",
     "toggle_edit": "<ctrl>+<alt>+e",
     "retry_detect": "<ctrl>+<alt>+r",
+    "toggle_recognition": "<ctrl>+<alt>+p",
 }
 # Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
 DEFAULT_PAD_HOTKEYS: dict[str, str] = {
@@ -128,6 +129,7 @@ DEFAULT_PAD_HOTKEYS: dict[str, str] = {
     "previous_pattern": "pad:back+dpad_left",
     "toggle_labels": "pad:back+dpad_down",
     "retry_detect": "pad:back+y",
+    "toggle_recognition": "pad:back+x",
 }
 
 
@@ -153,7 +155,9 @@ def default_settings() -> dict:
         "nightlord_override": "",  # "" = recognize the Nightlord from the portrait
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,
-    "debug_view": False,  # recognize map, Nightlord and spawn point from the game screen
+    "debug_view": False,  # draw the detection areas on the overlay
+    "font_family": "Segoe UI",
+    "font_bold": True,
         "auto_overlay": True,  # and turn the overlay on once the pattern is known
         "calibration": {},  # manual alignment per screen size: {"1920x1080": {"scale":..,"x":..,"y":..}}
         "criteria_map": "",

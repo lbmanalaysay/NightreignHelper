@@ -1,7 +1,7 @@
 """The main window: armament controls and the (expandable) map overlay controls, in a modern dark style."""
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor, QFont, QIcon
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from lib.controller import describe_hotkey, pad_hotkey_text
@@ -12,7 +12,7 @@ from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, nightlord_label
 from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
-from lib.ui_widgets import ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
+from lib.ui_widgets import NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo"}
 LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
@@ -210,6 +210,10 @@ class ControlPanel(QWidget):
         self.pattern_label.setWordWrap(True)
         self.pattern_label.setStyleSheet("font-weight: 700;")
         section.add(self.pattern_label)
+        self.night_label = QLabel("")
+        self.night_label.setStyleSheet("color: #ffffff; font-weight: 600;")
+        self.night_label.setWordWrap(True)
+        section.add(self.night_label)
         self.status_label = muted(QLabel(""))
         self.status_label.setWordWrap(True)
         section.add(self.status_label)
@@ -298,6 +302,18 @@ class ControlPanel(QWidget):
             slider.changed.connect(lambda value, k=key: f.set_option(k, value))
             self.sliders[key] = slider
             section.add(slider)
+        font_row = QGridLayout()
+        font_row.addWidget(muted(QLabel("Label font")), 0, 0)
+        self.font_combo = NoScrollFontComboBox()
+        self.font_combo.activated.connect(lambda _i: f.set_option("font_family", self.font_combo.currentFont().family()))
+        font_row.addWidget(self.font_combo, 0, 1)
+        self.bold_box = QCheckBox("Bold")
+        self.bold_box.toggled.connect(lambda on: f.set_option("font_bold", on))
+        font_row.addWidget(self.bold_box, 0, 2)
+        font_row.setColumnStretch(1, 1)
+        holder = QWidget()
+        holder.setLayout(font_row)
+        section.add(holder)
         section.add(muted(QLabel("Show these places:")))
         chips = QGridLayout()
         self.category_boxes: dict[str, QCheckBox] = {}
@@ -379,6 +395,9 @@ class ControlPanel(QWidget):
         else:
             self.pattern_label.setText("Use “Find pattern…” to narrow it down" if found else "No pattern matches")
         self.pattern_label.setVisible(True)
+        night = "\n".join(f.night_lines())
+        self.night_label.setText(night)
+        self.night_label.setVisible(bool(night))
         self.status_label.setText(f.status())
         self.overlay_switch.set_value(s["overlay_enabled"])
         for key, row in self.toggles.items():
@@ -389,6 +408,12 @@ class ControlPanel(QWidget):
         self.map_combo.setCurrentIndex(max(0, self.map_combo.findData(s["map_override"])))
         self.nightlord_combo.setCurrentIndex(max(0, self.nightlord_combo.findData(s["nightlord_override"])))
         self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(s["preset"])))
+        self.font_combo.blockSignals(True)
+        self.font_combo.setCurrentFont(QFont(s["font_family"]))
+        self.font_combo.blockSignals(False)
+        self.bold_box.blockSignals(True)
+        self.bold_box.setChecked(bool(s["font_bold"]))
+        self.bold_box.blockSignals(False)
         for key, slider in self.sliders.items():
             slider.set_value(int(s[key]))
         for category, box in self.category_boxes.items():

@@ -44,6 +44,8 @@ class MapPlacement:
 
 
 class MapTracker:
+    _last_full = 0.0
+
     def __init__(self, maps_path: str, preset: str = "balanced", panel: tuple[float, float, float, float] = DEFAULT_PANEL):
         self.maps_path = maps_path
         self.panel = panel
@@ -144,4 +146,8 @@ class MapTracker:
             placement = self.locate(gray, [self.last.variant], origin)
             if placement is not None:
                 return placement
+            # Trying all the maps is five times slower, so after a miss (fast zooming blurs the map) it is only done once a second
+            if perf_counter() - self._last_full < 1.0:
+                return None
+        self._last_full = perf_counter()
         return self.locate(gray, None, origin)
