@@ -156,6 +156,7 @@ def default_settings() -> dict:
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,
     "debug_view": False,  # draw the detection areas on the overlay
+    "recognition_mode": "fast",  # fast: check the 2-3 most telling buildings first; reliable: always compare all of them
     "font_family": "Segoe UI",
     "font_bold": True,
         "auto_overlay": True,  # and turn the overlay on once the pattern is known

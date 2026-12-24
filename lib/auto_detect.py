@@ -108,6 +108,7 @@ def pick_spawn(scores: list[float]) -> int | None:
 # ---- the building icons: which whole pattern fits what the screen shows ------------------------------------------------------------------
 
 ICON_MIN_SCORE = 0.30  # average match of the icons of the best pattern
+ICON_FAST_MARGIN = 0.10  # the fast check looks at fewer icons, so the winner must be clearer
 ICON_MARGIN = 0.04  # and how much better it must be than the second best
 ICON_SEARCH = 6  # screen pixels around the expected place (the table of places is only exact to about 8 map pixels)
 
@@ -139,16 +140,32 @@ class IconScorer:
                 self.cache[key] = (small[..., :3], np.repeat(alpha[:, :, None], 3, 2))
         return self.cache[key]
 
-    def score_seed(self, bgr: np.ndarray, origin: tuple[int, int], placement, seed: dict) -> tuple[float, int]:
+    @staticmethod
+    def family_name(icon: str) -> str:
+        return "greatchurch" if icon.startswith("greatchurch") else "camp" if icon.startswith("mainenc") else "ruins" if icon.startswith("ruins") else {"church_spawn": "church", "fort_magic": "fort"}.get(icon, icon)
+
+    def _family_of(self, icon: str) -> list[str]:
+        if not hasattr(self, "_families"):
+            self._families: dict[str, list[str]] = {}
+            for slots in self.poi_icons.seeds.values():
+                for name in set(slots.values()):
+                    if name not in ("empty", "spawn"):
+                        self._families.setdefault(self.family_name(name), [])
+                        if name not in self._families[self.family_name(name)]:
+                            self._families[self.family_name(name)].append(name)
+        return self._families.get(self.family_name(icon), [icon])
+
+    def score_seed(self, bgr: np.ndarray, origin: tuple[int, int], placement, seed: dict, only_slots: set | None = None) -> tuple[float, int]:
         """(average match, number of icons compared)."""
         slots = self.poi_icons.seeds.get(str(seed.get("id")), {})
         values = []
         height, width = bgr.shape[:2]
         for slot, icon in slots.items():
-            if icon in ("spawn", "empty") or slot not in self.poi_icons.coords:
+            if icon in ("spawn", "empty") or slot not in self.poi_icons.coords or (only_slots is not None and slot not in only_slots):
                 continue
-            template = self._template(icon, placement.scale)
-            if template is None:
+            names = self._family_of(icon) if only_slots is not None else [icon]  # the fast check only asks "which kind of building", not its element
+            templates = [t for t in (self._template(name, placement.scale) for name in names) if t is not None]
+            if not templates:
                 continue
             cx, cy = self.poi_icons.slot_to_map(slot)
             sx, sy = placement.to_screen(cx, cy)
@@ -157,24 +174,53 @@ class IconScorer:
             if sx - half < 0 or sy - half < 0 or sx + half > width or sy + half > height:
                 continue  # the icon is outside the visible part of the map
             crop = bgr[sy - half : sy + half, sx - half : sx + half]
-            t, m = template
-            if crop.shape[0] < t.shape[0] or crop.shape[1] < t.shape[1]:
-                continue
-            result = cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED, mask=m)
-            values.append(float(np.nan_to_num(result, nan=-1, posinf=-1, neginf=-1).max()))
+            best = -1.0
+            for t, m in templates:
+                if crop.shape[0] < t.shape[0] or crop.shape[1] < t.shape[1]:
+                    continue
+                result = cv2.matchTemplate(crop, t, cv2.TM_CCOEFF_NORMED, mask=m)
+                best = max(best, float(np.nan_to_num(result, nan=-1, posinf=-1, neginf=-1).max()))
+            values.append(best)
         return (float(np.mean(values)), len(values)) if values else (-1.0, 0)
 
-    def rank(self, bgr: np.ndarray, origin: tuple[int, int], placement, seeds: list[dict]) -> list[tuple[float, str]]:
-        ranked = [(self.score_seed(bgr, origin, placement, s), s["id"]) for s in seeds]
-        return sorted(((score, sid) for (score, count), sid in ranked if count >= 5), reverse=True)
+    def rank(self, bgr: np.ndarray, origin: tuple[int, int], placement, seeds: list[dict], only_slots: set | None = None, min_icons: int = 5) -> list[tuple[float, str]]:
+        ranked = [(self.score_seed(bgr, origin, placement, s, only_slots), s["id"]) for s in seeds]
+        return sorted(((score, sid) for (score, count), sid in ranked if count >= min_icons), reverse=True)
+
+    def pick_slots(self, seeds: list[dict], count: int = 3) -> set:
+        """The few building places that tell the remaining patterns apart best (greedy: each step splits the groups of look-alikes the most)."""
+        family = self.family_name
+        usable = [slot for slot in self.poi_icons.coords if all(self.poi_icons.seeds.get(str(s.get("id")), {}).get(slot, "empty") not in ("empty", "spawn") for s in seeds)]
+        groups, chosen = [[str(s.get("id")) for s in seeds]], set()
+        for _ in range(count):
+            best = None
+            for slot in usable:
+                if slot in chosen:
+                    continue
+                parts = []
+                for group in groups:
+                    split: dict[str, list[str]] = {}
+                    for sid in group:
+                        split.setdefault(family(self.poi_icons.seeds[sid][slot]), []).append(sid)
+                    parts += list(split.values())
+                score = sum(len(p) ** 2 for p in parts)
+                if best is None or score < best[0]:
+                    best = (score, slot, parts)
+            if best is None or best[0] == sum(len(g) ** 2 for g in groups):
+                break
+            chosen.add(best[1])
+            groups = best[2]
+            if all(len(g) == 1 for g in groups):
+                break
+        return chosen
 
 
-def pick_seed(ranked: list[tuple[float, str]]) -> str | None:
+def pick_seed(ranked: list[tuple[float, str]], margin: float = ICON_MARGIN) -> str | None:
     """The id of the clearly best pattern, or None."""
     if not ranked:
         return None
     if len(ranked) == 1:
         return ranked[0][1] if ranked[0][0] >= ICON_MIN_SCORE else None
-    if ranked[0][0] >= ICON_MIN_SCORE and ranked[0][0] - ranked[1][0] >= ICON_MARGIN:
+    if ranked[0][0] >= ICON_MIN_SCORE and ranked[0][0] - ranked[1][0] >= margin:
         return ranked[0][1]
     return None

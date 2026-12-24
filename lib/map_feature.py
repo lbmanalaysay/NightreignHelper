@@ -12,7 +12,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from lib.auto_detect import PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
+from lib.auto_detect import ICON_FAST_MARGIN, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
 from lib.poi_icons import PoiIcons
 from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, load_overrides, nightlord_label
 from lib.map_tracker import PERFORMANCE_PRESETS, MapPlacement, MapTracker
@@ -50,6 +50,7 @@ class MapFeature:
         self.settings_path = settings_path
         self.screen_size = screen_size
         self.settings = load_settings(settings_path)
+        self.settings.update(auto_show=True, follow_game_map=True, auto_overlay=True)  # no longer options: the overlay always follows the game map and turns on by itself
         self.maps, self.seeds = load_map_data(maps_path)
         self.overrides = load_overrides(path.join(data_path, "label_overrides.json"))
         self.index = 0
@@ -549,8 +550,16 @@ class MapFeature:
         elif nightlord and len(set(spawns.values())) == 1:
             result["spawn"] = next(iter(spawns.values()))
         if len(candidates) > 1 or result.get("spawn"):
-            ranked = self.scorer.rank(bgr, origin, placement, candidates)
-            winner_id = pick_seed(ranked)
+            winner_id, ranked = None, []
+            if self.settings["recognition_mode"] == "fast" and len(candidates) > 1:
+                slots = self.scorer.pick_slots(candidates, 3 if len(candidates) <= 8 else 6)
+                if slots:
+                    ranked = self.scorer.rank(bgr, origin, placement, candidates, slots, min_icons=max(1, len(slots) - 1))
+                    winner_id = pick_seed(ranked, ICON_FAST_MARGIN)
+                    details.append(f"Fast check of {len(slots)} buildings")
+            if not winner_id:  # reliable mode, or the fast check was not clear
+                ranked = self.scorer.rank(bgr, origin, placement, candidates)
+                winner_id = pick_seed(ranked)
             if ranked:
                 top2 = ", ".join(f"#{sid} {score:.2f}" for score, sid in ranked[:3])
                 details.append(f"Icons: {top2}" + (f" -> #{winner_id}" if winner_id else " (not clear)"))

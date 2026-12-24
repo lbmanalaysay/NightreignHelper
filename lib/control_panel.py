@@ -8,12 +8,14 @@ from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
 from os import path
 
-from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, nightlord_label
+from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, NIGHTLORD_BOSS, nightlord_label
 from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
 from lib.ui_widgets import NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
+# In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
+MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo")
 MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo"}
 LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
 PRESET_NAMES = {"low": "Low  (lightest)", "balanced": "Balanced", "full": "Full  (most responsive)"}
@@ -180,6 +182,7 @@ class ControlPanel(QWidget):
     def _map(self, col) -> None:
         f = self.feature
         section = Section("Map overlay", expanded=False)
+        more = Section("More options: look, alignment, debug", expanded=False)
         self.map_section = section
         section.add(muted(QLabel("1. Choose the Nightlord and the map type (or leave them on Automatic)")))
         top = QGridLayout()
@@ -188,7 +191,7 @@ class ControlPanel(QWidget):
         self.nightlord_combo = NoScrollComboBox()
         self.nightlord_combo.addItem("Automatic", "")
         icons_dir = path.join(path.dirname(f.maps_path), "icons", "nightlords")
-        for name in sorted({seed.get("nightlord", "") for seed in f.seeds if seed.get("nightlord")}, key=nightlord_label):
+        for name in sorted({seed.get("nightlord", "") for seed in f.seeds if seed.get("nightlord")}, key=lambda n: list(NIGHTLORD_BOSS).index(n) if n in NIGHTLORD_BOSS else 99):
             icon = load_icon(path.join(icons_dir, f"{name}.webp"))
             self.nightlord_combo.addItem(nightlord_label(name), name)
             if icon:
@@ -198,10 +201,17 @@ class ControlPanel(QWidget):
         top.addWidget(QLabel("Map type"), 1, 0)
         self.map_combo = NoScrollComboBox()
         self.map_combo.addItem("Automatic", "")
-        for map_id in ("default", "mountaintop", "crater", "rotted_woods", "noklateo"):
+        for map_id in MAP_ORDER:
             self.map_combo.addItem(MAP_NAMES[map_id], map_id)
         self.map_combo.activated.connect(lambda _i: f.set_option("map_override", self.map_combo.currentData()))
         top.addWidget(self.map_combo, 1, 1)
+        top.addWidget(QLabel("Recognition"), 2, 0)
+        self.mode_combo = NoScrollComboBox()
+        self.mode_combo.addItem("Fast", "fast")
+        self.mode_combo.addItem("Reliable", "reliable")
+        self.mode_combo.setToolTip("Fast checks the 2-3 most telling buildings first (all of them if that is not clear). Reliable always compares all buildings.")
+        self.mode_combo.activated.connect(lambda _i: f.set_option("recognition_mode", self.mode_combo.currentData()))
+        top.addWidget(self.mode_combo, 2, 1)
         holder = QWidget()
         holder.setLayout(top)
         section.add(holder)
@@ -236,35 +246,32 @@ class ControlPanel(QWidget):
         again = QPushButton("Recognize again")
         again.setToolTip("Reads the map, Nightlord, spawn point and icons again (also a hotkey)")
         again.clicked.connect(f.retry_detect)
-        snapshot = QPushButton("Save debug info")
-        snapshot.setToolTip("Saves the picture the recognition saw and a log, for troubleshooting")
-        snapshot.clicked.connect(self.save_debug)
         row2.addWidget(again, 1)
-        row2.addWidget(snapshot, 1)
         holder2 = QWidget()
         holder2.setLayout(row2)
         section.add(holder2)
+        snapshot = QPushButton("Save debug info")
+        snapshot.setToolTip("Saves the picture the recognition saw and a log, for troubleshooting")
+        snapshot.clicked.connect(self.save_debug)
+        more.add(snapshot)
         self.debug_label = muted(QLabel(""))
-        section.add(self.debug_label)
+        more.add(self.debug_label)
         self.overlay_switch = ToggleRow("Show overlay", "Dots and labels over the game's map (needs 3 patterns or fewer)")
         self.overlay_switch.changed.connect(lambda _on: f.toggle_overlay())
         section.add(self.overlay_switch)
         self.toggles: dict[str, ToggleRow] = {}
-        for key, text, hint in (
-            ("auto_identify", "Recognize the pattern automatically", "Reads the map, Nightlord and spawn point from the game"),
-            ("auto_overlay", "Turn the overlay on by itself", "Once the pattern is known (3 or fewer left)"),
-            ("auto_show", "Show only when the map is open", "Hides itself when you leave the map tab"),
-            ("follow_game_map", "Follow the game's zoom and scrolling", "Matches the in-game map automatically"),
-            ("show_labels", "Labels", "Names next to the dots"),
-            ("debug_view", "Show detection areas", "Draws what is read and where the map was found (for troubleshooting)"),
+        for key, text, hint, target in (
+            ("auto_identify", "Automatic recognition", "Reads the map, Nightlord, spawn point and buildings, and turns the overlay on (hotkey: stop / resume)", section),
+            ("show_labels", "Labels", "Names next to the dots", section),
+            ("debug_view", "Show detection areas", "Draws what is read and where the map was found (for troubleshooting)", more),
         ):
             row_widget = ToggleRow(text, hint)
             row_widget.changed.connect(lambda on, k=key: f.set_option(k, on))
             self.toggles[key] = row_widget
-            section.add(row_widget)
-        self.edit_switch = ToggleRow("Edit alignment", "Drag the overlay to line it up (used when not following the game)")
+            target.add(row_widget)
+        self.edit_switch = ToggleRow("Edit alignment", "Drag the overlay to line it up by hand")
         self.edit_switch.changed.connect(f.set_edit)
-        section.add(self.edit_switch)
+        more.add(self.edit_switch)
         nudge = QGridLayout()
         for text, args, pos in (("◀", (-4, 0, 1.0), (0, 0)), ("▲", (0, -4, 1.0), (0, 1)), ("▼", (0, 4, 1.0), (0, 2)), ("▶", (4, 0, 1.0), (0, 3)),
                                 ("−", (0, 0, 1 / 1.01), (0, 4)), ("+", (0, 0, 1.01), (0, 5))):
@@ -278,7 +285,7 @@ class ControlPanel(QWidget):
         nudge.addWidget(reset, 0, 6)
         self.nudge_holder = QWidget()
         self.nudge_holder.setLayout(nudge)
-        section.add(self.nudge_holder)
+        more.add(self.nudge_holder)
         grid = QGridLayout()
         grid.addWidget(QLabel("Label length"), 0, 0)
         self.level_combo = NoScrollComboBox()
@@ -286,22 +293,27 @@ class ControlPanel(QWidget):
             self.level_combo.addItem(LEVEL_NAMES[level], level)
         self.level_combo.activated.connect(lambda _i: f.set_option("label_level", self.level_combo.currentData()))
         grid.addWidget(self.level_combo, 0, 1)
-        grid.addWidget(QLabel("Performance"), 1, 0)
-        self.preset_combo = NoScrollComboBox()
-        for preset in PERFORMANCE_PRESETS:
-            self.preset_combo.addItem(PRESET_NAMES[preset], preset)
-        self.preset_combo.activated.connect(lambda _i: f.set_option("preset", self.preset_combo.currentData()))
-        grid.addWidget(self.preset_combo, 1, 1)
         grid.setColumnStretch(1, 1)
         holder = QWidget()
         holder.setLayout(grid)
         section.add(holder)
+        grid = QGridLayout()
+        grid.addWidget(QLabel("Performance"), 0, 0)
+        self.preset_combo = NoScrollComboBox()
+        for preset in PERFORMANCE_PRESETS:
+            self.preset_combo.addItem(PRESET_NAMES[preset], preset)
+        self.preset_combo.activated.connect(lambda _i: f.set_option("preset", self.preset_combo.currentData()))
+        grid.addWidget(self.preset_combo, 0, 1)
+        grid.setColumnStretch(1, 1)
+        holder = QWidget()
+        holder.setLayout(grid)
+        more.add(holder)
         self.sliders: dict[str, SliderRow] = {}
         for key, text, low, high, suffix in (("opacity", "Opacity", 20, 100, "%"), ("dot_size", "Dot size", 2, 12, ""), ("font_size", "Label size", 8, 22, "")):
             slider = SliderRow(text, low, high, suffix)
             slider.changed.connect(lambda value, k=key: f.set_option(k, value))
             self.sliders[key] = slider
-            section.add(slider)
+            more.add(slider)
         font_row = QGridLayout()
         font_row.addWidget(muted(QLabel("Label font")), 0, 0)
         self.font_combo = NoScrollFontComboBox()
@@ -313,8 +325,8 @@ class ControlPanel(QWidget):
         font_row.setColumnStretch(1, 1)
         holder = QWidget()
         holder.setLayout(font_row)
-        section.add(holder)
-        section.add(muted(QLabel("Show these places:")))
+        more.add(holder)
+        more.add(muted(QLabel("Show these places:")))
         chips = QGridLayout()
         self.category_boxes: dict[str, QCheckBox] = {}
         for i, (category, name) in enumerate(CATEGORY_NAMES.items()):
@@ -326,8 +338,9 @@ class ControlPanel(QWidget):
             chips.addWidget(box, i // 2, i % 2)
         holder = QWidget()
         holder.setLayout(chips)
-        section.add(holder)
+        more.add(holder)
         col.addWidget(section)
+        col.addWidget(more)
 
     def _controls(self, col) -> None:
         section = Section("Hotkeys and controller", expanded=False)
@@ -408,6 +421,7 @@ class ControlPanel(QWidget):
         self.map_combo.setCurrentIndex(max(0, self.map_combo.findData(s["map_override"])))
         self.nightlord_combo.setCurrentIndex(max(0, self.nightlord_combo.findData(s["nightlord_override"])))
         self.preset_combo.setCurrentIndex(max(0, self.preset_combo.findData(s["preset"])))
+        self.mode_combo.setCurrentIndex(max(0, self.mode_combo.findData(s["recognition_mode"])))
         self.font_combo.blockSignals(True)
         self.font_combo.setCurrentFont(QFont(s["font_family"]))
         self.font_combo.blockSignals(False)
