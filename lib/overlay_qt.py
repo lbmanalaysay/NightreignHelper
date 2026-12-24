@@ -148,6 +148,7 @@ class MapOverlay(QWidget):
         self.placement: tuple[float, float, float] | None = None  # (scale, x, y) from the tracker; None = use the calibration
         self.edit_mode = False
         self._drag_from: QPointF | None = None
+        self.debug: dict | None = None  # {"rects": [(name, (x0, y0, x1, y1), "#rrggbb")], "frame": (x, y, w, h) | None, "text": str}
         self.resize(*screen_size)
         self.move(0, 0)
         self.set_locked(True)
@@ -163,6 +164,11 @@ class MapOverlay(QWidget):
     def set_placement(self, placement: tuple[float, float, float] | None) -> None:
         if placement != self.placement:
             self.placement = placement
+            self.update()
+
+    def set_debug(self, debug: dict | None) -> None:
+        if debug != self.debug:
+            self.debug = debug
             self.update()
 
     def set_options(self, options: OverlayOptions) -> None:
@@ -211,6 +217,28 @@ class MapOverlay(QWidget):
             self.nudge(zoom=1.01 if event.angleDelta().y() > 0 else 1 / 1.01)
 
     # ---- drawing -------------------------------------------------------------------------------------------------------------------
+    def _paint_debug(self, painter: QPainter) -> None:
+        """Debug view: the places that are read, where the tracker thinks the map is, and what the detection says."""
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setFont(QFont("Segoe UI", 10))
+        for name, (x0, y0, x1, y1), color in self.debug.get("rects", []):
+            painter.setPen(QPen(QColor(color), 2))
+            painter.drawRect(QRectF(x0, y0, x1 - x0, y1 - y0))
+            painter.drawText(QPointF(x0 + 4, y0 + 14), name)
+        frame = self.debug.get("frame")
+        if frame:
+            painter.setPen(QPen(QColor("#3ddc84"), 2, Qt.PenStyle.DashLine))
+            painter.drawRect(QRectF(*frame))
+        text = self.debug.get("text", "")
+        if text:
+            lines = text.split("\n")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 190))
+            painter.drawRect(QRectF(20, 60, 430, 18 * len(lines) + 12))
+            painter.setPen(QColor("#ffffff"))
+            for i, line in enumerate(lines):
+                painter.drawText(QPointF(30, 80 + 18 * i), line)
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
@@ -218,6 +246,8 @@ class MapOverlay(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         scale, x, y = self.current()
         paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1])
+        if self.debug:
+            self._paint_debug(painter)
         if self.edit_mode:  # a thin frame so the player can see the window while editing; it never shows in locked mode
             painter.setOpacity(1.0)
             painter.setPen(QPen(QColor(255, 255, 255, 140), 2, Qt.PenStyle.DashLine))

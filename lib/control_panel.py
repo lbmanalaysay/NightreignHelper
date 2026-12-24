@@ -252,6 +252,7 @@ class ControlPanel(QWidget):
             ("auto_show", "Show only when the map is open", "Hides itself when you leave the map tab"),
             ("follow_game_map", "Follow the game's zoom and scrolling", "Matches the in-game map automatically"),
             ("show_labels", "Labels", "Names next to the dots"),
+            ("debug_view", "Show detection areas", "Draws what is read and where the map was found (for troubleshooting)"),
         ):
             row_widget = ToggleRow(text, hint)
             row_widget.changed.connect(lambda on, k=key: f.set_option(k, on))

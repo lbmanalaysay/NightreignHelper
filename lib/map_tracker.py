@@ -91,6 +91,8 @@ class MapTracker:
         else:  # `gray` is already only the map panel (cheaper to grab), whose top-left corner is at `origin` on the screen
             x0, y0 = origin
             panel = gray
+        if panel.size == 0 or panel.mean() < 20 or panel.std() < 15:  # black or flat picture (loading screen, logo, map closed): nothing to find
+            return None
         factor = min(1.0, PERFORMANCE_PRESETS[self.preset]["process_height"] / panel.shape[0])
         small = cv2.resize(panel, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA) if factor < 1 else panel
         keypoints, descriptors = self.sift.detectAndCompute(small, None)
@@ -122,6 +124,8 @@ class MapTracker:
             )
             # The reference is at half size, so one map pixel is REFERENCE_SCALE reference pixels:
             placement.scale = scale_small * REFERENCE_SCALE / factor
+            if not 0.1 * panel.shape[0] / 755 <= placement.scale <= 6 * panel.shape[0] / 755:  # an impossible size is a false match
+                continue
             if best is None or placement.inliers > best.inliers:
                 best = placement
         if best is not None:

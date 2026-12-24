@@ -309,12 +309,28 @@ class MapFeature:
     def _apply(self) -> None:
         """Puts the state on the overlay window (always called on the Tk thread)."""
         pois = self.display_pois()
-        if (not self.settings["overlay_enabled"] or not pois) and self.overlay is None:
+        if (not self.settings["overlay_enabled"] or not pois) and self.overlay is None and not self.settings.get("debug_view"):
             return
         overlay = self.ensure_overlay()
         overlay.set_options(self.options())
         overlay.set_pois(pois)
         self.tick()
+
+    def debug_info(self, placement, fresh: bool) -> dict:
+        width, height = self.screen_size
+        x0, y0, x1, y1 = self.tracker.panel_rect(width, height)
+        k = height / 1080
+        ox = (width - 1920 * k) / 2
+        px0, py0, px1, py1 = PORTRAIT_REGION
+        rects = [("map panel (read for the map)", (x0, y0, x1, y1), "#4fd1c5"),
+                 ("Nightlord portrait", (ox + px0 * k, py0 * k, ox + px1 * k, py1 * k), "#ffd166")]
+        frame = None
+        if placement is not None and fresh:
+            size = 1536 * placement.scale
+            frame = (placement.x, placement.y, size, size)
+        lines = [self.status()] + list(self.auto_details[:6])
+        lines.append(f"tracker: {placement.variant} scale {placement.scale:.2f} ({placement.inliers} matches)" if placement is not None and fresh else "tracker: map not found")
+        return {"rects": rects, "frame": frame, "text": "\n".join(lines)}
 
     def tick(self) -> None:
         """Decides every 40 ms whether the overlay is visible and where the map is."""
@@ -343,6 +359,9 @@ class MapFeature:
         else:
             visible = True
         self.overlay.set_placement(use_placement)
+        self.overlay.set_debug(self.debug_info(placement, fresh) if s.get("debug_view") else None)
+        if s.get("debug_view"):
+            visible = True
         if visible != self.overlay.isVisible():
             self.overlay.show() if visible else self.overlay.hide()
 

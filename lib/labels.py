@@ -69,6 +69,8 @@ SHORT: dict[str, str] = {
     "Leonine Misbegotten": "Leonine", "Royal Revenant": "Revenant", "Ancestor Spirit": "Ancestor", "Black Blade Kindred": "BB Kindred",
     "Death Rite Bird": "Death Bird", "Demi-Human Queen": "Demi Queen", "Draconic Tree Sentinel": "Drac. Sentinel", "Erdtree Avatar": "Avatar",
     "Flying Dragon": "Fly Dragon", "Golden Hippopotamus": "Hippo", "Miranda Blossom": "Miranda", "Night's Cavalry": "Cavalry",
+    "Demi-Human Swordmaster": "Swordmaster", "Giant Crows": "Crows", "Ice Dragon": "Ice Dragon", "Fire Prelates": "Prelates",
+    "Fallingstar Beast": "Fallingstar", "Valiant Gargoyle": "Gargoyle", "Headless Troll": "Headless", "Black Knife Assassin": "BK Assassin",
     "Royal Carian Knight": "Carian Kn", "Tree Sentinel": "Sentinel", "Ulcerated Tree Spirit": "Ulcerated", "Putrid Ancestral Followers": "Putrid Anc.",
     # major bases (after removing "Camp - ", "Fort - ", ...)
     "Flame Chariots": "Chariots", "Frenzied Flame Troll": "Frenzy Troll", "Redmane Knights": "Redmane", "Royal Army Knights": "Royal Army",
