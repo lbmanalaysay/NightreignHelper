@@ -288,6 +288,81 @@ class TitleBar(QWidget):
             self.host_window.windowHandle().startSystemMove()
 
 
+def shrinkable(root: QWidget) -> None:
+    """Lets buttons, drop-downs and check boxes get narrower than their text wants, so the window can be made small without cutting content."""
+    from PySide6.QtWidgets import QCheckBox, QPushButton, QSizePolicy, QSpinBox
+
+    for w in root.findChildren(QComboBox):
+        w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        w.setMinimumContentsLength(6)
+    for w in root.findChildren(QPushButton) + root.findChildren(QCheckBox) + root.findChildren(QSpinBox):
+        if True:
+            w.setSizePolicy(QSizePolicy.Policy.Ignored if isinstance(w, QPushButton) else QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+            if isinstance(w, QPushButton):
+                w.setMinimumWidth(w.minimumWidth() or 36)
+
+
+class EdgeResizer(QWidget):
+    """Lets a frameless window be resized from any edge or corner (the system does the resizing)."""
+
+    MARGIN = 7
+
+    def __init__(self, window: QWidget):
+        super().__init__(window)
+        self.window_ = window
+        window.setMouseTracking(True)
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.instance().installEventFilter(self)
+
+    def _edges(self, global_pos):
+        w = self.window_
+        p = w.mapFromGlobal(global_pos.toPoint())
+        m = self.MARGIN
+        edges = Qt.Edge(0)
+        if p.x() <= m:
+            edges |= Qt.Edge.LeftEdge
+        if p.x() >= w.width() - m:
+            edges |= Qt.Edge.RightEdge
+        if p.y() <= m:
+            edges |= Qt.Edge.TopEdge
+        if p.y() >= w.height() - m:
+            edges |= Qt.Edge.BottomEdge
+        return edges
+
+    def eventFilter(self, obj, event):
+        from PySide6.QtCore import QEvent
+
+        w = self.window_
+        try:
+            if not w.isVisible() or not isinstance(obj, QWidget) or obj.window() is not w:
+                return False
+        except RuntimeError:  # the window is gone
+            return False
+        kind = event.type()
+        if kind not in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress):
+            return False
+        edges = self._edges(event.globalPosition())
+        if kind == QEvent.Type.MouseMove:
+            if edges == Qt.Edge(0):
+                w.unsetCursor()
+            elif edges in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge):
+                w.setCursor(Qt.CursorShape.SizeHorCursor)
+            elif edges in (Qt.Edge.TopEdge, Qt.Edge.BottomEdge):
+                w.setCursor(Qt.CursorShape.SizeVerCursor)
+            elif edges in (Qt.Edge.LeftEdge | Qt.Edge.BottomEdge, Qt.Edge.RightEdge | Qt.Edge.TopEdge):
+                w.setCursor(Qt.CursorShape.SizeBDiagCursor)
+            else:
+                w.setCursor(Qt.CursorShape.SizeFDiagCursor)
+            return False
+        if edges != Qt.Edge(0) and event.button() == Qt.MouseButton.LeftButton:
+            handle = w.windowHandle()
+            if handle is not None:
+                handle.startSystemResize(edges)
+                return True
+        return False
+
+
 def make_frameless(window: QWidget, title: str, layout: QVBoxLayout) -> None:
     """Switches the system title bar off and puts our own on top of `layout` (the window's main vertical layout), with a grip to resize."""
     window.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
@@ -296,3 +371,4 @@ def make_frameless(window: QWidget, title: str, layout: QVBoxLayout) -> None:
     grip = QSizeGrip(window)
     grip.setFixedSize(16, 16)
     layout.addWidget(grip, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+    window._edge_resizer = EdgeResizer(window)

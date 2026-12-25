@@ -13,7 +13,7 @@ from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, NIGHTLORD_BOSS, 
 from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
-from lib.ui_widgets import make_frameless, NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
+from lib.ui_widgets import shrinkable, make_frameless, NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 # In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
 MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo")
@@ -103,13 +103,13 @@ class ControlPanel(QWidget):
         if host.icon_path:
             self.setWindowIcon(QIcon(host.icon_path))
         self.setStyleSheet(STYLE)
-        self.resize(420, 820)
-        self.setMinimumWidth(380)
+        self.resize(460, 820)
+        self.setMinimumSize(300, 300)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         outer.addWidget(scroll)
         make_frameless(self, f"{self.host.title}   v{self.host.version}", outer)
         page = QWidget()
@@ -123,6 +123,7 @@ class ControlPanel(QWidget):
         self._timer_section(col)
         self._controls(col)
         col.addStretch(1)
+        shrinkable(self)
         self.refreshers: list = []
         feature.listeners.append(self.refresh_map)
         self.timer = QTimer(self)
@@ -399,25 +400,25 @@ class ControlPanel(QWidget):
             section.add(toggle)
             self.timer_toggles[key] = toggle
         section.add(muted(QLabel("Warn before:")))
-        chips = QHBoxLayout()
+        chips = QGridLayout()
         self.timer_marks = {}
-        for key, _sec, _name, short in MARKS:
+        for number, (key, _sec, _name, short) in enumerate(MARKS):
             box = QCheckBox(short)
             box.setChecked(key in s["targets"])
             box.toggled.connect(lambda on, k=key: t.set_option("targets", [m for m, *_r in MARKS if (m == k and on) or (m != k and m in t.settings["targets"])]))
-            chips.addWidget(box)
+            chips.addWidget(box, number // 2, number % 2)
             self.timer_marks[key] = box
         holder = QWidget()
         holder.setLayout(chips)
         section.add(holder)
         for i, level in enumerate(s["levels"]):
             line = QHBoxLayout()
-            on = QCheckBox(f"Warning {i + 1}")
+            on = QCheckBox(f"Warn {i + 1}")
             on.setChecked(level["on"])
             on.toggled.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("on", v), t.set_option("levels", t.settings["levels"])))
             seconds = QSpinBox()
             seconds.setRange(1, 600)
-            seconds.setSuffix(" s before")
+            seconds.setSuffix(" s")
             seconds.setValue(level["seconds"])
             seconds.valueChanged.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("seconds", v), t.set_option("levels", t.settings["levels"])))
             beeps = QComboBox()
