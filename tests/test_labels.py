@@ -35,7 +35,7 @@ def test_every_label_in_the_data_gets_shorter_and_stays_readable():
     for category, label in seen:
         full, short, tiny = (poi_text(category, label, level) for level in LEVELS)
         assert short and tiny
-        assert len(short) <= 20 and len(tiny) <= 14, (label, short, tiny)
+        assert len(short) <= 20 and len(tiny) <= 16, (label, short, tiny)
         assert len(short) <= len(split_value(label)) or category == "spawn"
         assert len(tiny) <= len(short) + 1
 

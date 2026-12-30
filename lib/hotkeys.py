@@ -17,7 +17,7 @@ class HotkeyManager:
         self.error: str | None = None
         self.queue: Queue = Queue()
         self.running = False
-        self.hotkeys = {combo: self._wrap(actions[name]) for name, combo in bindings.items() if name in actions}
+        self.hotkeys = {combo: self._wrap(actions[name]) for name, combo in bindings.items() if combo and name in actions}
 
     def _wrap(self, action: Callable[[], None]) -> Callable[[], None]:
         # The listener thread must not touch Tk, so it only puts the action in a queue, which the Tk thread empties regularly.

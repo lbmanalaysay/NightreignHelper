@@ -137,6 +137,38 @@ def load_overrides(overrides_path: str) -> dict:
         return {}
 
 
+# Night bosses: (short label, tiny label)
+NIGHT_BOSS_SHORT: dict[str, tuple[str, str]] = {
+    "Ancient Dragon": ("Ancient Dragon", "Anc Dragon"),
+    "Battlefield Commander": ("Battle Cmdr", "Battlefield"),
+    "Bell Bearing Hunter": ("Bell Hunter", "BB Hunter"),
+    "Centipede Demon": ("Centipede", "Centipede"),
+    "Crucible Knight and Golden Hippopotamus": ("Cruc & Hippo", "Cruc+Hippo"),
+    "Dancer of the Boreal Valley": ("Dancer", "Dancer"),
+    "Death Rite Bird": ("Rite Bird", "Rite Bird"),
+    "Demi-Human Queen and Swordmaster": ("Queen & Sword", "Queen & Sword"),
+    "Draconic Tree Sentinel and Royal Cavalrymen": ("Drac & Cavalry", "Drac & Cav"),
+    "Dragonkin Soldier": ("Dragonkin", "Dragonkin"),
+    "Fallingstar Beast": ("Fallingstar", "Fallingstar"),
+    "Gaping Dragon": ("Gaping Dragon", "Gaping"),
+    "Godskin Duo": ("Godskin Duo", "Godskin"),
+    "Grafted Monarch": ("Monarch", "Monarch"),
+    "Great Wyrm": ("Great Wyrm", "Wyrm"),
+    "Morgott": ("Morgott", "Morgott"),
+    "Nameless King": ("Nameless King", "Nameless"),
+    "Night's Cavalry Duo": ("Cavalry Duo", "Cav Duo"),
+    "Outland Commander": ("Outland Cmdr", "Outland"),
+    "Royal Revenant": ("Revenant", "Revenant"),
+    "Smelter Demon": ("Smelter Demon", "Smelter"),
+    "The Duke's Dear Freja": ("Freja", "Freja"),
+    "Tibia Mariner": ("Tibia Mariner", "Mariner"),
+    "Tree Sentinel and Royal Cavalrymen": ("Sentinel & Cav", "Sent & Cav"),
+    "Ulcerated Tree Spirit": ("Ulcerated", "Ulcerated"),
+    "Valiant Gargoyle": ("Gargoyle", "Gargoyle"),
+    "Wormface": ("Wormface", "Wormface"),
+}
+
+
 def poi_text(category: str, poi_label: str, level: str = "short", overrides: dict | None = None) -> str:
     """The text shown next to a dot. `poi_label` is the label of the data ('Location: value')."""
     value = split_value(poi_label)
@@ -149,6 +181,8 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
         return value
     if category == "night_circle":  # "1. Tibia Mariner" -> "N1 Tibia Mariner", shortened when needed
         number, _, boss = value.partition(". ")
+        if boss in NIGHT_BOSS_SHORT:
+            return f"N{number} {NIGHT_BOSS_SHORT[boss][0 if level == 'short' else 1]}"
         limit = 20 if level == "short" else 14
         words = [w for w in boss.split() if w.lower() not in _FILLER]
         text = f"N{number} {' '.join(words)}"

@@ -20,6 +20,8 @@ from time import monotonic
 from threading import Thread, Event
 from wave import open as wave_open
 
+from lib import diag
+
 DAY_LENGTH = 840
 # (key, seconds into the day, name shown, short name)
 MARKS = [
@@ -29,7 +31,6 @@ MARKS = [
     ("closed2", 840, "Final ring closed: Night boss", "Final ring closed"),
 ]
 MARK_TIME = {key: seconds for key, seconds, _n, _s in MARKS}
-MARK_NAME = {key: name for key, _s, name, _x in MARKS}
 EVENT_WINDOW = {1: (360, 480), 2: (120, 480)}  # when a map event may start, in seconds into the day
 LEVEL_COLORS = ["#ffd54a", "#ff9f43", "#ff5252"]  # warning 1, 2, 3
 NORMAL_COLOR = "#ffffff"
@@ -37,7 +38,8 @@ NORMAL_COLOR = "#ffffff"
 DEFAULT_TIMER = {
     "show": True,
     "auto": True,  # read the messages and banners from the screen
-    "x": 40, "y": 40, "scale": 1.0, "opacity": 85,
+    "x": None, "y": None,  # None = the bottom right corner of the screen
+    "scale": 0.5, "opacity": 20,
     "show_event_window": True,
     "reset_map_after_day_2": True,  # the pattern and the overlay are cleared when the final ring of Day 2 is closed
     "targets": ["closed1", "closed2"],  # warn before these (also available: tide1, tide2)
@@ -46,7 +48,7 @@ DEFAULT_TIMER = {
         {"on": True, "seconds": 30, "beeps": 2},
         {"on": True, "seconds": 10, "beeps": 3},
     ],
-    "volume": 70,
+    "volume": 10,
     "sound": "",  # a .wav file chosen by the player; empty = the default beep
 }
 
@@ -103,7 +105,6 @@ class Sound:
         self.data_path = data_path
         self.effect = None
         self.loaded = ""
-        self.pending: list = []
 
     def _default_file(self, volume: int) -> str:
         makedirs(self.data_path, exist_ok=True)
@@ -125,12 +126,14 @@ class Sound:
                 self.loaded = file_path
             self.effect.setVolume(1.0 if file_path != custom else max(0, min(100, volume)) / 100)
             player = self.effect.play
-        except Exception:
+        except Exception as error_:
+            diag.log("timer", f"Qt sound not used ({error_!r}), trying the Windows sound")
             try:
                 from winsound import SND_ASYNC, SND_FILENAME, PlaySound
 
                 player = lambda: PlaySound(file_path, SND_FILENAME | SND_ASYNC)
             except Exception:
+                diag.error("timer", "no way to play a sound")
                 return
         for i in range(max(1, min(3, beeps))):
             root.after(i * 280, player)
@@ -150,6 +153,8 @@ class TimerFeature:
         self.sound = Sound(feature.data_path)
         self.overlay = None
         self.edit_mode = False
+        self._last_text = ""
+        self._read_failed = False
         self.detected = ""  # what the screen reading saw last, for the status line
         self._last_seen: dict[str, float] = {}
         self._stop = Event()
@@ -165,6 +170,7 @@ class TimerFeature:
         if day is None:
             day = self.day if self.state in ("waiting", "running") else (2 if self.day == 1 else 1)
         self.day, self.state, self.t0 = day, "running", monotonic() - at
+        diag.log("timer", f"start day {day} at {at:.0f}s ({how})")
         self.fired = set()
         self.detected = how
         self._changed()
@@ -177,7 +183,7 @@ class TimerFeature:
     def adjust(self, seconds: float) -> None:
         if self.state == "running":
             self.t0 -= seconds  # +1 s: the day is one second further along
-            self._changed()
+            self.update_overlay()  # (not saved: this is called many times a second while a key is held)
 
     def sync(self, mark: str) -> None:
         """A message of the game was read: the day is exactly that far along."""
@@ -202,7 +208,7 @@ class TimerFeature:
 
     def status_text(self) -> str:
         if self.state == "waiting":
-            return f"Waiting for Day {self.day}" + (" (or press the start hotkey)" if self.day == 1 else "")
+            return f"Waiting for Day {self.day}" + (" (or press Start)" if self.day == 1 else "")
         if self.state == "boss":
             return f"Night {self.day} boss: waiting for Day {self.day + 1}" if self.day < 2 else "Run finished: waiting for the next Day 1"
         if self.state == "done":
@@ -259,11 +265,13 @@ class TimerFeature:
                 token = (self.day, key, i)
                 if token not in self.fired:
                     self.fired.add(token)
+                    diag.log("timer", f"warning {i + 1} for {key} ({remaining:.0f}s left)")
                     if remaining >= level["seconds"] - 3:  # a warning that was passed while the timer was not running is not played late
                         self.sound.play(self.root, level["beeps"], self.settings["volume"], self.settings["sound"])
             break  # only the next target matters
 
     def _day_over(self) -> None:
+        diag.log("timer", f"day {self.day} over")
         self.t0 = 0.0
         if self.day >= 2:
             self.state = "done"
@@ -287,22 +295,37 @@ class TimerFeature:
         width, height = self.feature.screen_size
         return [(int(width * 0.2), int(height * 0.05), int(width * 0.8), int(height * 0.32)), (int(width * 0.2), int(height * 0.6), int(width * 0.8), int(height * 0.93))]
 
+    def _read_every(self) -> float:
+        """Seconds between two readings: often around the moments a message is due (and while waiting), less often in between."""
+        if self.state == "running" and min(abs(self.elapsed() - MARK_TIME[m]) for m in ("tide1", "tide2")) > 90:
+            return 2.4
+        return 1.2
+
     def _read_loop(self) -> None:
         import cv2
         from pytesseract import pytesseract
 
-        while not self._stop.wait(1.2):
+        while not self._stop.wait(self._read_every()):
             grab = getattr(self.feature, "_grab", None)
-            if not self.settings["auto"] or grab is None:
+            if not self.settings["auto"] or grab is None or getattr(self.feature, "away", False):
                 continue
             for box in self._regions():
                 try:
                     gray = cv2.cvtColor(grab(box), cv2.COLOR_BGR2GRAY)
                     _t, binary = cv2.threshold(gray, 170, 255, cv2.THRESH_BINARY_INV)  # light text on dark -> black text on white
+                    if not 0.002 < 1 - cv2.countNonZero(binary) / binary.size < 0.25:  # no light text, or a bright screen
+                        continue
                     text = pytesseract.image_to_string(binary, config="--psm 6", lang="eng", timeout=3)
-                except Exception:
+                except Exception as error_:
+                    if not self._read_failed:
+                        self._read_failed = True
+                        diag.error("timer", f"reading the screen failed: {error_!r}")
                     continue
                 found = match_text(text)
+                flat = text.lower()
+                if any(word in flat for word in ("tide", "rain", "gather", "strong", "day", "night")) and flat.strip() != self._last_text:
+                    self._last_text = flat.strip()
+                    diag.log("timer", f"screen text {text.strip()[:90]!r} -> {found}")
                 if found and monotonic() - self._last_seen.get(found, -99) > 60:
                     self._last_seen[found] = monotonic()
                     self.root.after(0, lambda f=found: self._seen(f))
@@ -324,7 +347,7 @@ class TimerFeature:
         return self.overlay
 
     def update_overlay(self) -> None:
-        if not self.settings["show"]:
+        if not self.settings["show"] or (getattr(self.feature, "away", False) and not self.edit_mode):
             if self.overlay is not None and self.overlay.isVisible():
                 self.overlay.hide()
             return
@@ -354,11 +377,49 @@ class TimerFeature:
         self.sound.play(self.root, 3, self.settings["volume"], self.settings["sound"])
 
     # -- hotkeys -----------------------------------------------------------------------------------------------------------------------
+    def hold_adjust(self, action: str, seconds: float) -> None:
+        """A key (or controller button) was pressed: adjust once, and keep adjusting, faster and faster, while it is held down."""
+        self.adjust(seconds)
+        self._hold_token = token = object()
+        started = monotonic()
+
+        def step():
+            if self._hold_token is not token:
+                return
+            if not self.is_held(action):
+                self.feature.save()
+                return
+            held = monotonic() - started
+            for _ in range(1 if held < 1.5 else 2 if held < 3 else 4):
+                self.adjust(seconds)
+            self.root.after(60, step)
+
+        self.root.after(350, step)
+
+    def is_held(self, action: str) -> bool:
+        """Is the keyboard hotkey or the controller binding of `action` still held down?"""
+        try:
+            from lib.keys import keys_down
+
+            if keys_down(self.feature.settings["hotkeys"].get(action, "")):
+                return True
+        except Exception:
+            pass
+        try:
+            from lib.controller import parse_pad_hotkey, read_pressed
+
+            text = self.feature.settings["pad_hotkeys"].get(action, "")
+            wanted = parse_pad_hotkey(text) if text else frozenset()
+            return bool(wanted) and wanted <= (read_pressed() or set())
+        except Exception:
+            return False
+
     def actions(self) -> dict:
         return {
             "timer_start": lambda: self.start(how="manual"),
-            "timer_plus": lambda: self.adjust(1),
-            "timer_minus": lambda: self.adjust(-1),
+            "timer_plus": lambda: self.hold_adjust("timer_plus", 1),
+            "timer_minus": lambda: self.hold_adjust("timer_minus", -1),
+            "toggle_timer_edit": lambda: self.set_edit(not self.edit_mode),
             "timer_reset": self.stop,
             "toggle_timer": lambda: self.set_option("show", not self.settings["show"]),
         }

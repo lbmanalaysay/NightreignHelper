@@ -23,3 +23,28 @@ def to_hotkey(key_name: str, ctrl: bool, alt: bool, shift: bool, text: str = "")
         return ""
     parts = (["<ctrl>"] if ctrl else []) + (["<alt>"] if alt else []) + (["<shift>"] if shift else [])
     return "+".join(parts + [main])
+
+
+_VK = {"<ctrl>": 0x11, "<alt>": 0x12, "<shift>": 0x10, "<up>": 0x26, "<down>": 0x28, "<left>": 0x25, "<right>": 0x27, "<page_up>": 0x21, "<page_down>": 0x22,
+       "<home>": 0x24, "<end>": 0x23, "<insert>": 0x2D, "<delete>": 0x2E, "<backspace>": 0x08, "<tab>": 0x09, "<space>": 0x20, "<enter>": 0x0D}
+
+
+def keys_down(hotkey: str) -> bool:
+    """Windows: are all the keys of a hotkey text such as "<ctrl>+<alt>+<up>" held down right now? (False elsewhere or for an empty text.)"""
+    if not hotkey or hotkey.startswith("pad:"):
+        return False
+    try:
+        from ctypes import windll
+    except ImportError:
+        return False
+    codes = []
+    for part in hotkey.split("+"):
+        if part in _VK:
+            codes.append(_VK[part])
+        elif part.startswith("<f") and part[2:-1].isdigit():
+            codes.append(0x6F + int(part[2:-1]))
+        elif len(part) == 1:
+            codes.append(ord(part.upper()))
+        else:
+            return False
+    return bool(codes) and all(windll.user32.GetAsyncKeyState(code) & 0x8000 for code in codes)

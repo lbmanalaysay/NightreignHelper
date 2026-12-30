@@ -235,6 +235,9 @@ def log_error(e: Exception, fatal: bool = False) -> None:
 
     with open(ERROR_LOG_PATH, "a") as f:
         f.write(f"[{type}] {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - {format_exc()}\n")
+    from lib import diag
+
+    diag.error("armaments", f"{type} (also in {path.basename(ERROR_LOG_PATH)})")
 
 
 def on_character_selected(e) -> None:
@@ -624,6 +627,11 @@ def grab_bgr_region(bbox: tuple[int, int, int, int]) -> ndarray:
     return cvtColor(array(ImageGrab.grab(bbox=bbox)), COLOR_RGB2BGR)
 
 
+def hide_armament_overlay(away: bool) -> None:
+    """Hides the armament overlay while the game is not in front (see through, not withdrawn: showing it again takes no focus)."""
+    root.attributes("-alpha", 0.0 if away and not DEBUG else 1.0)
+
+
 def create_new_control_panel():
     """Creates the modern Qt panel and the map feature. Returns the panel, or None (and the old window is used) if anything fails."""
     global map_feature, control_panel, enable_disable_button, character_detection_button, advanced_mode_button, debug_mode_button, detailed_scaling_button
@@ -640,6 +648,7 @@ def create_new_control_panel():
         enable_disable_button = character_detection_button = advanced_mode_button = debug_mode_button = detailed_scaling_button = proxy
         control_panel = ControlPanel(PanelHost(), map_feature)
         control_panel.show()
+        map_feature.on_away = hide_armament_overlay
         map_feature.start(grab_bgr_region)
         map_feature.start_inputs()
         return control_panel
@@ -1035,6 +1044,9 @@ class DetectionThread(Thread):
     def run(self) -> None:
         DEBUG_WINDOW.thread_started(self.detection_id)
         while not self.is_stopped():
+            if map_feature is not None and map_feature.away and not DEBUG:
+                sleep(0.3)
+                continue
             t0 = time()
             try:
                 self.function(self.detection_id)

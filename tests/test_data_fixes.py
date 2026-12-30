@@ -56,3 +56,17 @@ def test_language_names_are_readable():
     from lib.constants import LANGUAGE_NAMES, LANGUAGES
 
     assert set(LANGUAGES) == set(LANGUAGE_NAMES) and LANGUAGE_NAMES["engus"] == "English"
+
+
+def test_evergaol_and_field_boss_places():
+    seeds = {s["id"]: s for s in json.load(open(MAPS, encoding="utf-8"))["seeds"]}
+    where = {p["label"].split(":")[0]: (p["x"], p["y"], p["category"]) for p in seeds["019"]["pois"] if p["category"] in ("evergaol", "field_boss")}
+    assert where["Northeast Tunnel Entrance"][:2] == (970.0, 556.0) and where["Mistwood"][2] == "evergaol"
+    assert where["Mistwood Spectral Hawk"][:2] == (1068.8, 1173.1) and where["Lake Field Boss"][:2] == (695.0, 1082.5)
+
+
+def test_night_boss_labels_by_length():
+    from lib.labels import poi_text
+
+    label = "Night 1: 1. Demi-Human Queen and Swordmaster"
+    assert poi_text("night_circle", label, "tiny") == "N1 Queen & Sword"

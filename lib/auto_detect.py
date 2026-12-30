@@ -30,17 +30,43 @@ class NightlordMatcher:
         self.sift = cv2.SIFT_create()
         self.bf = cv2.BFMatcher()
         self.icons: dict[str, tuple] = {}
+        self.plain: dict[str, np.ndarray] = {}
         for name in names:
             image = cv2.imread(path.join(icons_dir, f"{name}.webp"), cv2.IMREAD_GRAYSCALE)
             if image is None:
                 continue
+            self.plain[name] = image
             image = cv2.resize(image, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
             keypoints, descriptors = self.sift.detectAndCompute(image, None)
             if descriptors is not None:
                 self.icons[name] = (np.float32([k.pt for k in keypoints]), descriptors)
 
     def detect(self, gray_region: np.ndarray, screen_height: int = 1080) -> tuple[str, int] | None:
-        """Returns (name, inliers) of the Nightlord shown in the picture of the portrait area, or None when it is not clear."""
+        """Returns (name, strength) of the Nightlord shown in the picture of the portrait area, or None when it is not clear."""
+        found = self._detect_features(gray_region, screen_height)
+        return found or self._detect_template(gray_region, screen_height)
+
+    def _detect_template(self, gray_region: np.ndarray, screen_height: int) -> tuple[str, int] | None:
+        """Second opinion when the feature match is not clear: the icon of each Nightlord slid over the area at a few sizes."""
+        if gray_region.size == 0 or not self.plain:
+            return None
+        factor = 1080 / max(1, screen_height)
+        region = cv2.resize(gray_region, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+        scores: dict[str, float] = {}
+        for name, icon in self.plain.items():
+            best = -1.0
+            for size in range(76, 113, 6):
+                if size >= min(region.shape[:2]):
+                    continue
+                template = cv2.resize(icon, (size, size), interpolation=cv2.INTER_AREA)
+                best = max(best, float(cv2.minMaxLoc(cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED))[1]))
+            scores[name] = best
+        ranked = sorted(scores.items(), key=lambda item: -item[1])
+        if len(ranked) < 2 or ranked[0][1] < 0.36 or ranked[0][1] - ranked[1][1] < 0.07:
+            return None
+        return ranked[0][0], int(ranked[0][1] * 100)
+
+    def _detect_features(self, gray_region: np.ndarray, screen_height: int = 1080) -> tuple[str, int] | None:
         if gray_region.size == 0 or not self.icons:
             return None
         factor = 2.0 * 1080 / max(1, screen_height)  # always compare at the size of a 1080p screen, enlarged twice

@@ -106,3 +106,17 @@ def test_beep_file(tmp_path):
 
     with wave.open(p) as w:
         assert w.getnframes() > 1000
+
+
+def test_new_defaults():
+    s = tf.timer_settings({})
+    assert s["volume"] == 10 and s["opacity"] == 20 and s["scale"] == 0.5 and s["x"] is None and s["levels"][1]["seconds"] == 30
+
+
+def test_adjust_does_not_save():
+    f, t, _ = make()
+    t.start(1, 100)
+    saved = f.saves
+    for _ in range(20):
+        t.adjust(1)
+    assert f.saves == saved and abs(t.elapsed() - 120) < 1

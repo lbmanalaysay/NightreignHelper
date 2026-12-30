@@ -5,6 +5,23 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 BASE_W, BASE_H = 300, 120
+MIN_SCALE, MAX_SCALE = 0.25, 4.0
+HANDLE = 22  # size of the grab corner (screen pixels) in edit mode
+
+
+def click_through(widget: QWidget, on: bool) -> None:
+    """Mouse clicks go through the window to the game (Windows: WS_EX_TRANSPARENT; elsewhere the Qt flag)."""
+    try:
+        from ctypes import windll
+
+        hwnd = int(widget.winId())
+        style = windll.user32.GetWindowLongW(hwnd, -20)
+        style = (style | 0x20 | 0x80000) if on else (style & ~0x20)
+        windll.user32.SetWindowLongW(hwnd, -20, style)
+    except Exception:
+        widget.setWindowFlag(Qt.WindowType.WindowTransparentForInput, on)
+        if widget.isVisible():
+            widget.show()
 
 
 class TimerOverlay(QWidget):
@@ -16,14 +33,28 @@ class TimerOverlay(QWidget):
         self.data = timer.view()
         self.editing = False
         self._drag: QPointF | None = None
+        self._resizing = False
+        self.setMouseTracking(True)
         self._apply_geometry()
         self.set_editing(False)
 
+    def _screen_size(self) -> tuple[int, int]:
+        size = self.timer.feature.screen_size
+        return int(size[0]), int(size[1])
+
     def _apply_geometry(self) -> None:
         s = self.timer.settings
-        scale = max(0.5, min(4.0, float(s["scale"])))
-        self.resize(int(BASE_W * scale), int(BASE_H * scale))
-        self.move(int(s["x"]), int(s["y"]))
+        scale = max(MIN_SCALE, min(MAX_SCALE, float(s["scale"])))
+        width, height = int(BASE_W * scale), int(BASE_H * scale)
+        self.resize(width, height)
+        screen_w, screen_h = self._screen_size()
+        x = s["x"] if s["x"] is not None else screen_w - width - 24  # default: bottom right corner
+        y = s["y"] if s["y"] is not None else screen_h - height - 24
+        self.move(int(max(0, min(screen_w - 20, x))), int(max(0, min(screen_h - 20, y))))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        click_through(self, not self.editing)
 
     def set_view(self, data: dict) -> None:
         if data != self.data:
@@ -32,10 +63,8 @@ class TimerOverlay(QWidget):
 
     def set_editing(self, on: bool) -> None:
         self.editing = on
-        self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, not on)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not on)
-        if self.isVisible():
-            self.show()
+        click_through(self, not on)
+        self.unsetCursor()
         self.update()
 
     def paintEvent(self, _event) -> None:
@@ -46,7 +75,10 @@ class TimerOverlay(QWidget):
         d = self.data
         color = QColor(d["color"])
         back = QColor(10, 12, 18, int(255 * s["opacity"] / 100))
-        p.setPen(QPen(color if d["color"] != "#ffffff" else QColor(255, 255, 255, 60), 2 * k))
+        if d["color"] != "#ffffff":  # a warning: the frame takes its color (there is no frame otherwise)
+            p.setPen(QPen(color, 3 * k))
+        else:
+            p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(back)
         p.drawRoundedRect(QRectF(2, 2, self.width() - 4, self.height() - 4), 10 * k, 10 * k)
         font = QFont("Segoe UI")
@@ -72,29 +104,54 @@ class TimerOverlay(QWidget):
         if d["event"] and lines:
             p.drawText(QRectF(12 * k, 102 * k, self.width() - 24 * k, 15 * k), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, lines)
         if self.editing:
-            p.setPen(QPen(QColor("#4da3ff"), 2 * k, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor("#4da3ff"), 2, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(QRectF(1, 1, self.width() - 2, self.height() - 2))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor("#4da3ff"))
+            w, h = self.width(), self.height()
+            p.drawPolygon([QPointF(w - HANDLE, h), QPointF(w, h), QPointF(w, h - HANDLE)])  # the grab corner
+
+    def _on_handle(self, pos) -> bool:
+        return pos.x() >= self.width() - HANDLE * 1.4 and pos.y() >= self.height() - HANDLE * 1.4
 
     def mousePressEvent(self, event) -> None:
-        if self.editing:
+        if not self.editing:
+            return
+        if self._on_handle(event.position()):
+            self._resizing = True
+        else:
             self._drag = event.globalPosition() - QPointF(self.pos())
 
     def mouseMoveEvent(self, event) -> None:
-        if self.editing and self._drag is not None:
+        if not self.editing:
+            return
+        if self._resizing:  # drag the corner: the window grows or shrinks, keeping its shape
+            width = max(BASE_W * MIN_SCALE, min(BASE_W * MAX_SCALE, event.position().x()))
+            self.timer.settings["scale"] = round(width / BASE_W, 3)
+            self._apply_geometry_keep_corner()
+            self.update()
+        elif self._drag is not None:
             at = event.globalPosition() - self._drag
             self.move(int(at.x()), int(at.y()))
+        else:
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor if self._on_handle(event.position()) else Qt.CursorShape.SizeAllCursor)
+
+    def _apply_geometry_keep_corner(self) -> None:
+        s = self.timer.settings
+        scale = max(MIN_SCALE, min(MAX_SCALE, float(s["scale"])))
+        self.resize(int(BASE_W * scale), int(BASE_H * scale))
 
     def mouseReleaseEvent(self, _event) -> None:
-        if self.editing and self._drag is not None:
-            self._drag = None
+        if self.editing and (self._drag is not None or self._resizing):
+            self._drag, self._resizing = None, False
             self.timer.settings["x"], self.timer.settings["y"] = self.x(), self.y()
             self.timer.feature.save()
 
     def wheelEvent(self, event) -> None:
         if self.editing:
             s = self.timer.settings
-            s["scale"] = round(max(0.5, min(4.0, s["scale"] * (1.08 if event.angleDelta().y() > 0 else 1 / 1.08))), 3)
-            self._apply_geometry()
+            s["scale"] = round(max(MIN_SCALE, min(MAX_SCALE, s["scale"] * (1.08 if event.angleDelta().y() > 0 else 1 / 1.08))), 3)
+            self._apply_geometry_keep_corner()
             self.timer.feature.save()
             self.update()

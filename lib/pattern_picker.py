@@ -7,14 +7,13 @@ from os import path
 
 import cv2
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget
 
-from lib.labels import CATEGORY_COLORS, nightlord_label, poi_text
+from lib.labels import CATEGORY_COLORS
 from lib.labels import simple_poi
-from lib.map_view import ANY, NOTHING, POI_RADIUS, apply_constraints, filter_seeds, informative_places, seed_value
-from lib.poi_icons import PoiIcons
-from lib.ui_widgets import make_frameless, ACCENT, BG, STYLE, NoScrollComboBox, muted
+from lib.map_view import NOTHING, POI_RADIUS, apply_constraints, filter_seeds, informative_places, seed_value
+from lib.ui_widgets import make_frameless, BG, STYLE, NoScrollComboBox, muted
 
 MAP_SIZE = 1536
 

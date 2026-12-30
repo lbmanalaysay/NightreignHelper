@@ -258,7 +258,7 @@ class TitleBar(QWidget):
         self.setFixedHeight(36)
         self.setObjectName("titlebar")
         self.setStyleSheet(
-            f"#titlebar {{ background: #0c0f15; border-bottom: 1px solid #232a3a; }}"
+            "#titlebar { background: #0c0f15; border-bottom: 1px solid #232a3a; }"
             "QToolButton { border: none; background: transparent; color: #aab3c5; font-size: 15px; padding: 0 14px; }"
             "QToolButton:hover { background: #1e2535; color: white; }"
             "QToolButton#closebtn:hover { background: #c0392b; color: white; }"
@@ -296,7 +296,7 @@ def shrinkable(root: QWidget) -> None:
         w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         w.setMinimumContentsLength(6)
     for w in root.findChildren(QPushButton) + root.findChildren(QCheckBox) + root.findChildren(QSpinBox):
-        if True:
+        if w.minimumWidth() != w.maximumWidth():  # (a button with a fixed width stays as it is)
             w.setSizePolicy(QSizePolicy.Policy.Ignored if isinstance(w, QPushButton) else QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             if isinstance(w, QPushButton):
                 w.setMinimumWidth(w.minimumWidth() or 36)

@@ -1,8 +1,8 @@
 """The main window: armament controls and the (expandable) map overlay controls, in a modern dark style."""
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QColor, QFont, QIcon
-from PySide6.QtWidgets import QFileDialog, QSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import QFileDialog, QSpinBox, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
@@ -13,6 +13,7 @@ from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, NIGHTLORD_BOSS, 
 from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
+from lib.updater import Updater, restart
 from lib.ui_widgets import shrinkable, make_frameless, NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 # In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
@@ -41,7 +42,7 @@ class BindButton(QPushButton):
     def refresh(self) -> None:
         if not self.capturing:
             text = self.feature.settings["pad_hotkeys" if self.pad else "hotkeys"].get(self.action, "")
-            self.setText(describe_hotkey(text))
+            self.setText(describe_hotkey(text) if text else ("Set button" if self.pad else "Set key"))
 
     def start(self) -> None:
         self.capturing = True
@@ -89,7 +90,7 @@ class BindButton(QPushButton):
 
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
-        if self.capturing and not self.pad:
+        if self.capturing:
             self.stop()
 
 
@@ -117,10 +118,28 @@ class ControlPanel(QWidget):
         col = QVBoxLayout(page)
         col.setContentsMargins(14, 14, 14, 14)
         col.setSpacing(10)
+        self.feature.host_actions = {
+            "toggle_armament_detection": self.host.toggle_enabled,
+            "toggle_character_detection": self.host.toggle_character_detection,
+            "toggle_advanced_mode": self.host.toggle_advanced_mode,
+            "toggle_detailed_scaling": self.host.toggle_detailed_scaling,
+        }
+        self.updater = Updater(host.version)
+        self.more = Section("More options", expanded=False)  # one place for everything that is not needed while playing: a part for each feature
+        self.more_arm = Section("Armaments", expanded=False)
+        self.more_map = Section("Map overlay", expanded=False)
+        self.more_timer = Section("Ring timer", expanded=False)
+        for part in (self.more_arm, self.more_map, self.more_timer):
+            self.more.add(part)
+        self._update_row(col)
         self._header(col)
         self._armament(col)
         self._map(col)
         self._timer_section(col)
+        col.addWidget(self.more)
+        self.check_button = QPushButton("Check for updates")
+        self.check_button.clicked.connect(self.updater.check)
+        self.more.add(self.check_button)
         self._controls(col)
         col.addStretch(1)
         shrinkable(self)
@@ -132,8 +151,44 @@ class ControlPanel(QWidget):
         for widget in self.findChildren(NoScrollComboBox) + self.findChildren(BindButton):
             widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)  # never let a long text make the window wider
         self.refresh()
+        self.updater.start()
 
     # ---- building ------------------------------------------------------------------------------------------------------------------
+    def _update_row(self, col) -> None:
+        """Only shown when there is a newer version: the button, the download and why it failed."""
+        self.update_button = QPushButton("")
+        self.update_button.setStyleSheet(f"font-weight: 700; color: {ACCENT}; padding: 8px;")
+        self.update_button.clicked.connect(self.updater.install)
+        self.update_note = muted(QLabel(""))
+        self.update_note.setWordWrap(True)
+        col.addWidget(self.update_button)
+        col.addWidget(self.update_note)
+        self.update_button.hide()
+        self.update_note.hide()
+
+    def refresh_update(self) -> None:
+        u = self.updater
+        if u.state == "ready":  # the new file is in place: start it and close this one
+            u.state = "idle"
+            try:
+                restart(u.exe)
+            except OSError:
+                u.state, u.message = "failed", "Updated. Close the helper and open it again."
+            else:
+                self.host.quit()
+                return
+        offer = bool(u.release) and u.state in ("available", "downloading", "failed")
+        self.update_button.setVisible(offer)
+        if offer:
+            busy = u.state == "downloading"
+            self.update_button.setEnabled(not busy)
+            self.update_button.setText(f"Downloading… {u.percent}%" if busy else f"Update to v{u.release['version']} and restart")
+        self.update_note.setText(u.message)
+        self.update_note.setVisible(offer and bool(u.message))  # at the top only for a failed update, never just at start
+        texts = {"checking": "Checking…", "latest": "You have the latest version. Check again", "failed": "Could not check or update. Check again"}
+        self.check_button.setText(texts.get(u.state, "Check for updates"))
+        self.check_button.setVisible(bool(u.exe))
+
     def _header(self, col) -> None:
         self.version_label = QLabel()  # the version is shown in the title bar
         buttons = QHBoxLayout()
@@ -152,11 +207,10 @@ class ControlPanel(QWidget):
         detection.addLayout(checks)
         detection.addWidget(muted(QLabel("Works only with the game in borderless fullscreen")))
         buttons.addLayout(detection, 1)
-        quit_button = QPushButton("Quit")
-        quit_button.setProperty("danger", True)
-        quit_button.clicked.connect(self.host.quit)
-        buttons.addWidget(quit_button)
         col.addLayout(buttons)
+        self.away_switch = ToggleRow("Hide overlays outside the game", "Also pauses screen reading while another program is in front. The timer keeps counting.")
+        self.away_switch.changed.connect(lambda on: self.feature.set_option("hide_when_away", on))
+        col.addWidget(self.away_switch)
 
     def _armament(self, col) -> None:
         section = Section("Armaments", expanded=True)
@@ -168,8 +222,9 @@ class ControlPanel(QWidget):
         self.detailed.changed.connect(lambda _on: self.host.toggle_detailed_scaling())
         self.debug = ToggleRow("Debug mode", "Shows what is being read (for troubleshooting)")
         self.debug.changed.connect(lambda _on: self.host.toggle_debug_mode())
-        for widget in (self.character_detection, self.advanced, self.detailed, self.debug):
-            section.add(widget)
+        section.add(self.character_detection)
+        for widget in (self.advanced, self.detailed, self.debug):
+            self.more_arm.add(widget)
         grid = QGridLayout()
         grid.addWidget(QLabel("Character"), 0, 0)
         self.character_combo = NoScrollComboBox()
@@ -190,15 +245,15 @@ class ControlPanel(QWidget):
         grid.setColumnStretch(1, 1)
         holder = QWidget()
         holder.setLayout(grid)
-        section.add(holder)
+        self.more_arm.add(holder)
         if self.host.extensions_text:
-            section.add(muted(QLabel(self.host.extensions_text)))
+            self.more_arm.add(muted(QLabel(self.host.extensions_text)))
         col.addWidget(section)
 
     def _map(self, col) -> None:
         f = self.feature
         section = Section("Map overlay", expanded=False)
-        more = Section("More options: look, alignment, debug", expanded=False)
+        more = self.more_map
         self.map_section = section
         top = QGridLayout()
         top.setColumnStretch(1, 1)
@@ -246,7 +301,7 @@ class ControlPanel(QWidget):
         section.add_summary(self.night_label)
         self.status_label = muted(QLabel(""))
         self.status_label.setWordWrap(True)
-        section.add(self.status_label)
+        section.add_summary(self.status_label)  # visible when collapsed: it says what to do next
         row = QHBoxLayout()
         find = QPushButton("Find pattern…")
         find.setProperty("accent", True)
@@ -269,14 +324,14 @@ class ControlPanel(QWidget):
         row2.addWidget(again, 1)
         self.click_button = QPushButton("Click mode")
         self.click_button.setCheckable(True)
-        self.click_button.setToolTip("Lets you click labels on the map to take them away or bring them back (hotkey: Ctrl+Alt+C, or Ctrl+Alt+H over a label)")
+        self.click_button.setToolTip("Lets you click labels on the map to take them away or bring them back (you can give it a hotkey below)")
         self.click_button.clicked.connect(lambda on: f.set_click_mode(on))
         row2.addWidget(self.click_button, 1)
         holder2 = QWidget()
         holder2.setLayout(row2)
         section.add(holder2)
-        snapshot = QPushButton("Save debug info")
-        snapshot.setToolTip("Saves the picture the recognition saw and a log, for troubleshooting")
+        snapshot = QPushButton("Save report for troubleshooting")
+        snapshot.setToolTip("Zips the log of every feature, the picture the recognition saw and the settings into one file you can send. Nothing is sent by the program.")
         snapshot.clicked.connect(self.save_debug)
         more.add(snapshot)
         show_all = QPushButton("Show all hidden labels again")
@@ -337,7 +392,7 @@ class ControlPanel(QWidget):
         holder.setLayout(grid)
         more.add(holder)
         self.sliders: dict[str, SliderRow] = {}
-        for key, text, low, high, suffix in (("opacity", "Opacity", 20, 100, "%"), ("dot_size", "Dot size", 2, 12, ""), ("font_size", "Label size", 8, 22, "")):
+        for key, text, low, high, suffix in (("opacity", "Opacity", 1, 100, "%"), ("dot_size", "Dot size", 2, 12, ""), ("font_size", "Label size", 8, 22, "")):
             slider = SliderRow(text, low, high, suffix)
             slider.changed.connect(lambda value, k=key: f.set_option(k, value))
             self.sliders[key] = slider
@@ -368,7 +423,6 @@ class ControlPanel(QWidget):
         holder.setLayout(chips)
         more.add(holder)
         col.addWidget(section)
-        col.addWidget(more)
 
     def _timer_section(self, col) -> None:
         from lib.timer_feature import MARKS
@@ -376,17 +430,22 @@ class ControlPanel(QWidget):
         t = self.feature.timer
         s = t.settings
         section = Section("Ring timer", expanded=False)
+        more = self.more_timer
         self.timer_status = QLabel("")
         section.add_summary(self.timer_status)
         row = QHBoxLayout()
-        for text, call in (("Day starts now", lambda: t.start(how="manual")), ("-1 s", lambda: t.adjust(-1)), ("+1 s", lambda: t.adjust(1)), ("Reset", t.stop)):
+        for text, call in (("Start", lambda: t.start(how="manual")), ("-1 s", lambda: t.adjust(-1)), ("+1 s", lambda: t.adjust(1)), ("Reset", t.stop)):
             b = QPushButton(text)
+            if "s" in text and text[0] in "+-":
+                b.setAutoRepeat(True)  # hold it to keep adjusting
+                b.setAutoRepeatDelay(350)
+                b.setAutoRepeatInterval(60)
             b.clicked.connect(call)
             row.addWidget(b)
         holder = QWidget()
         holder.setLayout(row)
         section.add_summary(holder)
-        section.add(muted(QLabel("Press 'Day starts now' when a day begins if automatic detection does not. +/-1 s corrects an offset; every game message that is read corrects it again.")))
+        section.add(muted(QLabel("Press 'Start' when a day begins if automatic detection does not. +/-1 s corrects an offset; every game message that is read corrects it again.")))
         self.timer_toggles = {}
         for key, text, hint in (
             ("show", "Show timer", "Always on top of the game"),
@@ -397,9 +456,9 @@ class ControlPanel(QWidget):
             toggle = ToggleRow(text, hint)
             toggle.set_value(bool(s[key]))
             toggle.changed.connect(lambda on, k=key: t.set_option(k, on))
-            section.add(toggle)
+            (section if key == "show" else more).add(toggle)
             self.timer_toggles[key] = toggle
-        section.add(muted(QLabel("Warn before:")))
+        more.add(muted(QLabel("Warn before:")))
         chips = QGridLayout()
         self.timer_marks = {}
         for number, (key, _sec, _name, short) in enumerate(MARKS):
@@ -410,7 +469,7 @@ class ControlPanel(QWidget):
             self.timer_marks[key] = box
         holder = QWidget()
         holder.setLayout(chips)
-        section.add(holder)
+        more.add(holder)
         for i, level in enumerate(s["levels"]):
             line = QHBoxLayout()
             on = QCheckBox(f"Warn {i + 1}")
@@ -429,11 +488,11 @@ class ControlPanel(QWidget):
                 line.addWidget(w)
             holder = QWidget()
             holder.setLayout(line)
-            section.add(holder)
+            more.add(holder)
         volume = SliderRow("Volume", 0, 100, "%")
         volume.set_value(s["volume"])
         volume.changed.connect(lambda v: t.set_option("volume", v))
-        section.add(volume)
+        more.add(volume)
         sound = QHBoxLayout()
         self.timer_sound = QLabel(path.basename(s["sound"]) if s["sound"] else "Default beep")
         pick = QPushButton("Browse…")
@@ -453,14 +512,14 @@ class ControlPanel(QWidget):
             sound.addWidget(w)
         holder = QWidget()
         holder.setLayout(sound)
-        section.add(holder)
-        opacity = SliderRow("Opacity", 20, 100, "%")
+        more.add(holder)
+        opacity = SliderRow("Opacity", 1, 100, "%")
         opacity.set_value(s["opacity"])
         opacity.changed.connect(lambda v: t.set_option("opacity", v))
-        section.add(opacity)
+        more.add(opacity)
         self.timer_edit = QPushButton("Move / resize the timer")
         self.timer_edit.setCheckable(True)
-        self.timer_edit.setToolTip("Drag the timer with the mouse, resize with the mouse wheel, then click again")
+        self.timer_edit.setToolTip("Drag the timer to move it, drag its bottom-right corner to resize it, then click again")
         self.timer_edit.toggled.connect(t.set_edit)
         section.add(self.timer_edit)
         t.listeners.append(self.refresh_timer)
@@ -470,35 +529,75 @@ class ControlPanel(QWidget):
     def refresh_timer(self) -> None:
         t = self.feature.timer
         self.timer_status.setText(t.status_text())
+        if self.timer_edit.isChecked() != t.edit_mode:
+            self.timer_edit.blockSignals(True)
+            self.timer_edit.setChecked(t.edit_mode)
+            self.timer_edit.blockSignals(False)
 
     def _controls(self, col) -> None:
+        from lib.map_feature import ACTION_GROUPS
+
         section = Section("Hotkeys and controller", expanded=False)
-        section.add(muted(QLabel("Click a button, then press a key or controller buttons. Right-click clears.")))
-        grid = QGridLayout()
-        grid.addWidget(muted(QLabel("Action")), 0, 0)
-        grid.addWidget(muted(QLabel("Keyboard")), 0, 1)
-        grid.addWidget(muted(QLabel("Controller")), 0, 2)
+        self.hotkey_section = section
+        self.hotkey_summary = QLabel("")
+        self.hotkey_summary.setWordWrap(True)
+        section.add_summary(self.hotkey_summary)
+        section.add(muted(QLabel("Click a box, then press your key or controller buttons. Esc cancels, right-click removes.")))
         self.bind_buttons: list[BindButton] = []
-        for row, (action, name) in enumerate(ACTIONS.items(), start=1):
-            grid.addWidget(QLabel(name), row, 0)
-            for column, pad in ((1, False), (2, True)):
-                button = BindButton(self.feature, action, pad)
-                self.bind_buttons.append(button)
-                grid.addWidget(button, row, column)
-        grid.setColumnStretch(0, 2)
-        grid.setColumnStretch(1, 2)
-        grid.setColumnStretch(2, 2)
-        holder = QWidget()
-        holder.setLayout(grid)
-        section.add(holder)
+        for group, actions in ACTION_GROUPS:
+            title = QLabel(group)
+            title.setStyleSheet(f"font-weight: 700; color: {ACCENT}; padding-top: 6px;")
+            section.add(title)
+            grid = QGridLayout()
+            for column, head in ((1, "Keyboard"), (2, "Controller")):
+                label = muted(QLabel(head))
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                grid.addWidget(label, 0, column)
+            for row, action in enumerate(actions, 1):
+                name = QLabel(ACTIONS[action])
+                name.setWordWrap(True)  # long names wrap instead of pushing the Controller column off the panel
+                grid.addWidget(name, row, 0)
+                for column, pad in ((1, False), (2, True)):
+                    button = BindButton(self.feature, action, pad)
+                    self.bind_buttons.append(button)
+                    grid.addWidget(button, row, column)
+            # equal fixed widths keep the Keyboard / Controller columns lined up across groups
+            grid.setColumnStretch(0, 1)
+            grid.setColumnMinimumWidth(1, 108)
+            grid.setColumnMinimumWidth(2, 108)
+            holder = QWidget()
+            holder.setLayout(grid)
+            section.add(holder)
         self.controller_label = muted(QLabel(""))
         section.add(self.controller_label)
         col.addWidget(section)
+        self.feature.listeners.append(self.refresh_hotkey_note)
+        self.refresh_hotkey_note()
+
+    def refresh_hotkey_note(self) -> None:
+        """Tells the player how many actions still have no hotkey (there are no default keys: everyone sets their own)."""
+        missing = self.feature.unbound_actions()
+        total = len(ACTIONS)
+        if missing:
+            self.hotkey_summary.setText(f"{missing} of {total} actions have no hotkey yet. Open this to set your own keys or controller buttons.")
+            self.hotkey_summary.setStyleSheet("color: #ffd54a;")
+        else:
+            self.hotkey_summary.setText("All actions have a hotkey.")
+            self.hotkey_summary.setStyleSheet("color: #8fa3c4;")
+        for button in getattr(self, "bind_buttons", []):
+            button.refresh()
 
     # ---- refreshing ----------------------------------------------------------------------------------------------------------------
     def save_debug(self) -> None:
-        folder = self.feature.save_snapshot("manual")
-        self.debug_label.setText(f"Saved in {folder} (the log is map_detect.log in the folder above it)")
+        zipped = self.feature.make_report("manual")
+        self.debug_label.setText(f"Report saved: {zipped}" if zipped else "Could not save the report (see helper.log)")
+        try:
+            if zipped:
+                from os import startfile  # (Windows only)
+
+                startfile(path.dirname(zipped))  # opens the folder so the zip can be sent
+        except Exception:
+            pass
 
     def open_picker(self) -> None:
         from lib.pattern_picker import PatternPicker
@@ -516,6 +615,7 @@ class ControlPanel(QWidget):
                 box.blockSignals(True)
                 box.setChecked(value)
                 box.blockSignals(False)
+        self.away_switch.set_value(bool(self.feature.settings.get("hide_when_away", True)))
         self.character_detection.set_value(state["character_detection"])
         self.advanced.set_value(state["advanced"])
         self.detailed.set_value(state["detailed"])
@@ -530,6 +630,7 @@ class ControlPanel(QWidget):
                     combo.blockSignals(False)
         controller = self.feature.controller
         self.controller_label.setText("Controller detected" if controller and controller.connected else "No controller detected (Xbox controllers are supported)")
+        self.refresh_update()
         self.refresh_map()
 
     def refresh_map(self) -> None:

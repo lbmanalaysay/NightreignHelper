@@ -177,7 +177,7 @@ class MapOverlay(QWidget):
         self.click_mode = False
         self.on_label_click = None  # callback(key) in click mode
         self.label_rects: list[tuple[QRectF, str]] = []
-        self.night_lines: list[str] = []  # white text next to the Nightlord icon of the game's map screen
+        self.night_lines: list[tuple[str, str]] = []  # white text next to the Nightlord icon of the game's map screen
         self.debug: dict | None = None  # {"rects": [(name, (x0, y0, x1, y1), "#rrggbb")], "frame": (x, y, w, h) | None, "text": str}
         self.resize(*screen_size)
         self.move(0, 0)
@@ -196,7 +196,7 @@ class MapOverlay(QWidget):
             self.placement = placement
             self.update()
 
-    def set_night_lines(self, lines: list[str]) -> None:
+    def set_night_lines(self, lines: list[tuple[str, str]]) -> None:
         if lines != self.night_lines:
             self.night_lines = lines
             self.update()
@@ -290,14 +290,14 @@ class MapOverlay(QWidget):
         x = 1090 * unit + (width - 1920 * unit) / 2 + 160 * unit  # the panel starts at x=1090 (1080p); the icon is about 150 px wide
         y = (165 + 640) * unit
         painter.setOpacity(1.0)
-        for i, line in enumerate(self.night_lines):
+        for i, (line, color) in enumerate(self.night_lines):
             path = QPainterPath()
             path.addText(x, y + i * metrics.height() * 1.15 + metrics.ascent(), font, line)
             painter.setPen(QPen(QColor(0, 0, 0, 235), max(2.5, 3.0 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor("#ffffff"))
+            painter.setBrush(QColor(color))
             painter.drawPath(path)
 
     def _paint_debug(self, painter: QPainter) -> None:

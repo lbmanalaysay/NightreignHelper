@@ -12,14 +12,15 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from lib.auto_detect import ICON_FAST_MARGIN, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
+from lib import diag
+from lib.focus import GameFocus
+from lib.auto_detect import ICON_FAST_MARGIN, ICON_MARGIN, ICON_MIN_SCORE, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
 from lib.poi_icons import PoiIcons
-from lib.labels import CATEGORY_COLORS, CATEGORY_NAMES, LEVELS, load_overrides, nightlord_label, hidden_label
+from lib.labels import LEVELS, load_overrides, nightlord_label, hidden_label
 from lib.map_tracker import PERFORMANCE_PRESETS, MapPlacement, MapTracker
 from lib.map_view import (
-    DEFAULT_HOTKEYS,
-    DEFAULT_PAD_HOTKEYS,
-    NOTHING,
+    LEGACY_HOTKEYS,
+    LEGACY_PAD_HOTKEYS,
     apply_constraints,
     filter_seeds,
     load_map_data,
@@ -30,7 +31,10 @@ from lib.map_view import (
 
 AUTO_ATTEMPTS = 4  # tries to recognize the pattern each time the game map is opened
 MAX_PATTERNS_FOR_OVERLAY = 3  # the overlay is offered when the plotted facts leave this many patterns or fewer
-LOST_AFTER_SECONDS = 2.5  # the game map counts as closed when it was not seen for this long
+LOST_AFTER = {"low": 1.5, "balanced": 0.9, "full": 0.45}  # the game map counts as closed when it was not seen for this long (by performance setting)
+REVERIFY_AFTER = 30.0  # seconds with the map closed after which a locked pattern is checked against the buildings again
+LOCK_BROKEN_MARGIN = 0.08  # another pattern fitting this much better than the locked one means it is a new expedition
+LOOK_EVERY = {"low": 0.5, "balanced": 0.3, "full": 0.12}  # how often the screen is checked while the map is closed
 VISUAL_KEYS = {"opacity", "dot_size", "font_size"}
 ACTIONS = {
     "toggle_overlay": "Show / hide overlay",
@@ -48,7 +52,20 @@ ACTIONS = {
     "timer_minus": "Timer: -1 second",
     "timer_reset": "Timer: reset",
     "toggle_timer": "Timer: show / hide",
+    "toggle_timer_edit": "Timer: move / resize",
+    "toggle_map_detection": "Map detection on / off",
+    "report_problem": "Mark this as wrong (saves a report)",
+    "toggle_armament_detection": "Armament detection on / off",
+    "toggle_character_detection": "Character detection on / off",
+    "toggle_advanced_mode": "Advanced mode on / off",
+    "toggle_detailed_scaling": "Detailed scaling on / off",
 }
+ACTION_GROUPS = [
+    ("General", ["toggle_armament_detection", "toggle_map_detection", "report_problem"]),
+    ("Armaments", ["toggle_character_detection", "toggle_advanced_mode", "toggle_detailed_scaling"]),
+    ("Map overlay", ["toggle_overlay", "next_pattern", "previous_pattern", "toggle_labels", "cycle_label_level", "toggle_edit", "retry_detect", "toggle_recognition", "toggle_click_mode", "hide_label_at_cursor"]),
+    ("Ring timer", ["timer_start", "timer_plus", "timer_minus", "timer_reset", "toggle_timer", "toggle_timer_edit"]),
+]
 
 
 class MapFeature:
@@ -58,7 +75,18 @@ class MapFeature:
         self.settings_path = settings_path
         self.screen_size = screen_size
         self.settings = load_settings(settings_path)
-        self.settings.update(auto_show=True, follow_game_map=True, auto_overlay=True)  # no longer options: the overlay always follows the game map and turns on by itself
+        if not self.settings.get("hotkeys_migrated"):  # older versions came with default keys: clear those, keep the ones the player chose
+            for table, legacy in (("hotkeys", LEGACY_HOTKEYS), ("pad_hotkeys", LEGACY_PAD_HOTKEYS)):
+                for name, text in list(self.settings[table].items()):
+                    if text and text == legacy.get(name):
+                        self.settings[table][name] = ""
+            self.settings["hotkeys_migrated"] = True
+        self.settings.update(auto_show=True, follow_game_map=True, auto_overlay=True)
+        # every start is a new session: Nightlord and map type are on Automatic and nothing is remembered from the last expedition
+        self.settings.update(nightlord_override="", map_override="", criteria={}, constraints=[], overlay_enabled=False)
+        self._timer_failed = False
+        self._seen_at, self._verify_left, self._verify_at = 0.0, 0, 0.0
+        self.host_actions: dict = {}  # actions of the armament part, added by the control panel  # no longer options: the overlay always follows the game map and turns on by itself
         self.maps, self.seeds = load_map_data(maps_path)
         self.overrides = load_overrides(path.join(data_path, "label_overrides.json"))
         self.index = 0
@@ -82,7 +110,10 @@ class MapFeature:
         self.poi_icons = PoiIcons(maps_path)
         self.scorer = IconScorer(self.poi_icons)
         self.data_path = data_path
+        from lib.constants import APP_VERSION
         from lib.timer_feature import TimerFeature
+
+        diag.init(data_path, APP_VERSION, root=root, screen=tuple(self.screen_size) if hasattr(self, "screen_size") else "")
 
         self.timer = TimerFeature(self)
         self.auto_state = "idle"  # idle (map not open), looking, found, unclear
@@ -93,10 +124,31 @@ class MapFeature:
         self.auto_info = ""  # what was recognized, shown in the panel
         self._auto_pending: dict | None = None
         self._auto_key: tuple = ()
+        self.locked: tuple | None = None  # (map, nightlord, seed id) found by the recognition: kept while the map is opened and closed again
         self._auto_session_tries = 0
         self._auto_best_fields = 0
         self._was_found = False
         self._shown_state = ""
+        self.focus = GameFocus()
+        self._away = False
+        self.on_away: Callable[[bool], None] = lambda _away: None  # the main program hides the armament overlay with it
+
+    @property
+    def away(self) -> bool:
+        """True while the overlays are to be hidden because another program is in front."""
+        settings = self.settings
+        return bool(settings.get("hide_when_away", True)) and not settings.get("debug_view") and not self.focus.in_front
+
+    def _check_focus(self) -> None:
+        self.focus.update()
+        away = self.away
+        if away == self._away:
+            return
+        self._away = away
+        diag.log("focus", "game not in front: overlays hidden" if away else "overlays back")
+        self.on_away(away)
+        for listener in self.listeners:
+            listener()
 
     # ---- patterns ------------------------------------------------------------------------------------------------------------------
     @property
@@ -169,6 +221,8 @@ class MapFeature:
         self.unpin()
         self.reset_criteria()
         self.settings["overlay_enabled"] = False
+        self.locked = None
+        self._auto_key = ()
         self._auto_blocked = False
         self.auto_state = "idle"
         self.auto_info = ""
@@ -345,29 +399,44 @@ class MapFeature:
 
     def detected_variant(self) -> str:
         placement, seen = self._result
-        return placement.variant if placement and perf_counter() - seen < LOST_AFTER_SECONDS else ""
+        return placement.variant if placement and perf_counter() - seen < LOST_AFTER[self.tracker.preset] else ""
 
     def status(self) -> str:
-        """One or two lines for the panel: what the program is doing and what it knows."""
+        """One plain line for the panel: what was found, or what to do next. The technical details are in the log."""
+        if self.away:  # seen only when the panel is visible beside the other window
+            return "Paused: game not in front"
         lines = []
         if self.last_error:
-            lines.append(self.last_error)
-        lines.append(self.detection_text())
-        found = self.candidates()
-        if not self.settings["overlay_enabled"]:
-            lines.append(f"{len(found)} possible pattern{'s' if len(found) != 1 else ''}")
-        elif self.edit_mode:
-            lines.append("Editing alignment: drag the dots onto the game's icons")
-        else:
-            expected = self.display_map()
-            variant = self.detected_variant()
-            if expected and self.settings["follow_game_map"] and variant and variant != expected:
-                lines.append(f"The game shows the {variant.replace('_', ' ')} map, but the pattern is on {expected.replace('_', ' ')}")
-            elif self.settings["follow_game_map"] and not variant:
-                lines.append("Waiting for the in-game map to be opened" if self.settings["auto_show"] else "Map not seen: using the saved alignment")
-            else:
-                lines.append("Overlay on" + ("" if len(found) <= MAX_PATTERNS_FOR_OVERLAY else f" (only what all {len(found)} patterns share)"))
+            lines.append(self.last_error if "hotkeys" in self.last_error else "Something went wrong. Press “Save report for troubleshooting”.")
+        lines.append(self._next_step())
         return "\n".join(lines)
+
+    def _next_step(self) -> str:
+        if self.edit_mode:
+            return "Drag the dots onto the game's icons, then turn off Edit alignment."
+        settings, found, auto = self.settings, self.candidates(), self.settings["auto_identify"]
+        if not found:
+            return "No pattern matches. Press Recognize again."
+        if auto and self.auto_state == "looking":
+            return "Looking at your map…"
+        pinned = found[0]["id"] if len(found) == 1 else settings["criteria"].get("seed_id")
+        if pinned:
+            seed = next((s for s in found if s["id"] == pinned), found[0])
+            text = f"Found: {nightlord_label(seed['nightlord'])} · {seed['map'].replace('_', ' ').title()} map · pattern #{pinned}"
+            variant, expected = self.detected_variant(), self.display_map()
+            if settings["follow_game_map"] and settings["overlay_enabled"] and variant and expected and variant != expected:
+                text += f"\nThe game shows the {variant.replace('_', ' ')} map, so the overlay is hidden."
+            return text
+        if self.criteria or self.constraints:
+            if not self.criteria.get("nightlord"):
+                return "Pick the Nightlord in Find pattern."
+            clue = "a building you can see" if self.criteria.get("spawn") else "your spawn point"
+            return f"{len(found)} patterns left. Click {clue} in Find pattern."
+        if not auto:
+            return "Automatic recognition is off. Use Find pattern, or turn it on."
+        if self.auto_state in ("found", "unclear"):
+            return "Couldn't tell. Press Recognize again, or use Find pattern."
+        return "Open your map in the game."
 
     def detection_text(self) -> str:
         if not self.settings["auto_identify"]:
@@ -398,8 +467,53 @@ class MapFeature:
             lines.append(f"Night {n}: {next(iter(bosses))}" if len(bosses) == 1 else "")
         return [line for line in lines if line]
 
+    def recognition_status(self) -> tuple[str, str]:
+        """(text, color) for under the Nightlord icon: what the recognition knows right now."""
+        found = self.candidates()
+        if self.auto_state == "looking":
+            return "Recognizing…", "#6ec1ff"
+        if len(found) == 1:
+            return f"Seed locked · #{found[0]['id']}", "#5be37d"
+        if self.settings["criteria"].get("seed_id") and found:
+            return f"Seed locked · #{self.settings['criteria']['seed_id']}", "#5be37d"
+        if len(found) > 1 and (self.criteria or self.constraints):
+            return f"Narrowed pick · {len(found)} patterns left", "#ffd54a"
+        return f"Not recognized · {len(found)} patterns", "#ff8a65"
+
+    def info_lines(self) -> list[tuple[str, str]]:
+        """Lines drawn under the Nightlord icon of the game's map: status, recognized Nightlord and map, then the two Night bosses."""
+        text, color = self.recognition_status()
+        lines = [(text, color)]
+        names = []
+        if self.criteria.get("nightlord"):
+            names.append(nightlord_label(self.criteria["nightlord"]))
+        if self.criteria.get("map"):
+            names.append(self.criteria["map"].replace("_", " ").title())
+        if names:
+            lines.append((" · ".join(names), "#ffffff"))
+        lines += [(line, "#ffffff") for line in self.night_lines()]
+        return lines
+
+    def report_problem(self) -> str:
+        """The player says something on screen is wrong: logs the state, saves the picture the recognition saw, and zips a report."""
+        status = self.recognition_status()[0]
+        diag.log("user", f"MARKED WRONG · {status} · criteria={self.settings['criteria']} · timer={self.timer.status_text()} · overlay={self.settings['overlay_enabled']}")
+        return self.make_report("marked wrong")
+
+    def make_report(self, reason: str) -> str:
+        """Saves the picture the recognition saw and zips it with the logs and settings. Returns the zip's path."""
+        self.save_snapshot(reason.replace(" ", "-"))
+        self.save()
+        return diag.report([self.settings_path], note=reason)
+
     def retry_detect(self) -> None:
-        """Starts the recognition again (also bound to a hotkey)."""
+        """Starts the recognition again from scratch (also bound to a hotkey): forgets the pattern found so far."""
+        diag.log("user", f"recognize again (was: {self.recognition_status()[0]}, {self.settings['criteria']})")
+        self.unpin()
+        self.reset_criteria()
+        self.locked = None
+        self._auto_key = ()
+        self.auto_info = ""
         self._retry = True
         self._auto_blocked = False
         self.auto_state = "looking"
@@ -430,25 +544,31 @@ class MapFeature:
         if placement is not None and fresh:
             size = 1536 * placement.scale
             frame = (placement.x, placement.y, size, size)
-        lines = [self.status()] + list(self.auto_details[:6])
+        lines = [self.status(), *self.detection_text().split("\n")[:7]]
         lines.append(f"tracker: {placement.variant} scale {placement.scale:.2f} ({placement.inliers} matches)" if placement is not None and fresh else "tracker: map not found")
         return {"rects": rects, "frame": frame, "text": "\n".join(lines)}
 
     def tick(self) -> None:
         """Decides every 40 ms whether the overlay is visible and where the map is."""
-        self.timer.tick()
+        self._check_focus()
+        try:
+            self.timer.tick()
+        except Exception as error:  # the timer must never take the map overlay down with it
+            if not self._timer_failed:
+                self._timer_failed = True
+                self.log(f"timer error: {error!r}")
         if self._auto_pending is not None:
             self._apply_auto()
-        for listener in self.listeners:
-            if self.auto_state != self._shown_state:
-                self._shown_state = self.auto_state
+        if self.auto_state != self._shown_state:
+            self._shown_state = self.auto_state
+            for listener in self.listeners:
                 listener()
         if self.overlay is None:
             return
         s = self.settings
         expected = self.display_map()
         placement, seen = self._result
-        fresh = placement is not None and perf_counter() - seen < LOST_AFTER_SECONDS
+        fresh = placement is not None and perf_counter() - seen < LOST_AFTER[self.tracker.preset]
         use_placement = None
         if not s["map_enabled"] or not s["overlay_enabled"] or not self.overlay.pois:
             visible = False
@@ -462,10 +582,12 @@ class MapFeature:
         else:
             visible = True
         self.overlay.set_placement(use_placement)
-        self.overlay.set_night_lines(self.night_lines() if visible and s["show_labels"] else [])
+        self.overlay.set_night_lines(self.info_lines() if visible and s["show_labels"] else [])
         self.overlay.set_debug(self.debug_info(placement, fresh) if s.get("debug_view") else None)
         if s.get("debug_view"):
             visible = True
+        if self.away:
+            visible = False
         if visible != self.overlay.isVisible():
             self.overlay.show() if visible else self.overlay.hide()
 
@@ -492,9 +614,8 @@ class MapFeature:
         return s["map_enabled"] and not self.edit_mode and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
 
     def _track_loop(self) -> None:
-        notice_time = 0.0
         while not self._stop.is_set():
-            if not self._wanted():
+            if not self._wanted() or self.away:
                 self._stop.wait(0.3)
                 continue
             started = perf_counter()
@@ -503,25 +624,26 @@ class MapFeature:
                 x0, y0, x1, y1 = self.tracker.panel_rect(width, height)
                 bgr = self._grab((x0, y0, x1, y1))
                 placement = self.tracker.track(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (x0, y0), self.settings["map_override"] or None)
-                self._auto_step(placement, bgr, (x0, y0))
                 with self._lock:
                     if placement is not None:
                         self._result = (placement, perf_counter())
-                    elif perf_counter() - self._result[1] > LOST_AFTER_SECONDS:
+                    elif perf_counter() - self._result[1] > LOST_AFTER[self.tracker.preset]:
                         self._result = (None, 0.0)
+                self._auto_step(placement, bgr, (x0, y0))
                 found = placement is not None
             except Exception as e:  # never let tracking kill the program
                 self.last_error = f"Tracking problem: {type(e).__name__}"
                 found = False
                 sleep(1)
             hz = PERFORMANCE_PRESETS[self.tracker.preset]["tracking_hz"]
-            period = 1 / hz if found else 0.5  # looking for a map that is not open is rare work
+            period = 1 / hz if found else LOOK_EVERY[self.tracker.preset]
             self._stop.wait(max(0.01, period - (perf_counter() - started)))
 
     # ---- automatic recognition -----------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
         """Keeps a small log of what the recognition saw, for troubleshooting (map_detect.log in the program's data folder)."""
         try:
+            diag.log("map", text)
             log_path = path.join(self.data_path, "map_detect.log")
             if path.exists(log_path) and path.getsize(log_path) > 200_000:
                 with open(log_path, "r", encoding="utf-8") as old:
@@ -551,6 +673,62 @@ class MapFeature:
             pass
         return folder
 
+    def _still_locked(self, placement: MapPlacement) -> bool:
+        """The map was opened again: the pattern found earlier can only still count when it is the same map and the same Nightlord."""
+        locked_map, locked_lord, seed_id = self.locked
+        if placement.variant != locked_map or self.settings["criteria"].get("seed_id") != seed_id:
+            return False
+        if self.matcher is not None and not self.settings["nightlord_override"]:
+            width, height = self.screen_size
+            left, top, right, bottom = scaled_region(PORTRAIT_REGION, width, height)
+            found = self.matcher.detect(cv2.cvtColor(self._grab((left, top, right, bottom)), cv2.COLOR_BGR2GRAY), height)
+            if found and found[0] != locked_lord:  # a different expedition
+                return False
+        return True
+
+    def verify_lock(self, placement: MapPlacement, bgr: np.ndarray, origin: tuple[int, int]) -> bool | None:
+        """
+        A new expedition can have the same map and Nightlord, so the buildings on screen are compared with the locked pattern.
+        True: they still fit it. False: another pattern clearly fits better. None: cannot tell from this picture.
+        """
+        locked_map, locked_lord, seed_id = self.locked
+        candidates = [s for s in self.seeds if s["map"] == locked_map and s.get("nightlord") == locked_lord]
+        ranked = self.scorer.rank(bgr, origin, placement, candidates)  # every building: a few of them do not tell 20 patterns apart
+        if not ranked:
+            return None
+        locked = next((score for score, sid in ranked if sid == seed_id), None)
+        if locked is None or ranked[0][0] < ICON_MIN_SCORE:
+            return None
+        if ranked[0][0] - locked >= LOCK_BROKEN_MARGIN:
+            self.log(f"new expedition: #{ranked[0][1]} {ranked[0][0]:.2f} fits better than the locked #{seed_id} {locked:.2f}")
+            return False
+        return True if ranked[0][0] - locked < ICON_MARGIN else None
+
+    def _unlock(self) -> None:
+        self.locked = None
+        self._auto_key = ()  # what is recognized next replaces the old pattern, spawn point and clicks
+
+    def _check_lock(self, placement: MapPlacement, bgr: np.ndarray, origin: tuple[int, int], opened: bool, closed_for: float) -> None:
+        if self.locked is None:
+            return
+        if self.settings["criteria"].get("seed_id") != self.locked[2]:
+            self.locked = None  # the player changed the pattern by hand
+            return
+        if opened:
+            if not self._still_locked(placement):
+                self._unlock()
+                return
+            self._verify_left = 3 if closed_for > REVERIFY_AFTER else 0
+            self._verify_at = 0.0
+        if self._verify_left and perf_counter() - self._verify_at >= 0.5:
+            self._verify_at = perf_counter()
+            fits = self.verify_lock(placement, bgr, origin)
+            self._verify_left = 0 if fits is not None else self._verify_left - 1
+            if fits is False:
+                self._unlock()
+                self._auto_session_tries, self._auto_best_fields = 0, 0
+                self.auto_state = "looking"
+
     def _auto_step(self, placement: MapPlacement | None, bgr: np.ndarray, origin: tuple[int, int]) -> None:
         """Runs on the tracking thread. Once the game map is seen, tries to recognize the pattern (a few times, in case it is not clear)."""
         if placement is None:
@@ -563,11 +741,20 @@ class MapFeature:
                 self.auto_state = "idle" if self.auto_state != "unclear" else self.auto_state
             return
         self._last_frame = (bgr, origin, placement)
-        if not self._was_found or self._retry:  # the map was just opened, or the player asked again
+        now = perf_counter()
+        closed_for, self._seen_at = now - self._seen_at, now
+        opened = not self._was_found or self._retry  # the map was just opened, or the player asked again
+        if opened:
             self._was_found, self._retry = True, False
             self._auto_session_tries, self._auto_best_fields = 0, 0
             if self.settings["auto_identify"]:
                 self.auto_state = "looking"
+        if self.settings["auto_identify"]:
+            self._check_lock(placement, bgr, origin, opened, closed_for)
+        if self.locked is not None:
+            self._auto_session_tries = AUTO_ATTEMPTS
+            self.auto_state = "found"
+            return
         if not self.settings["auto_identify"] or self._auto_session_tries >= AUTO_ATTEMPTS or self._auto_pending is not None:
             return
         if self._auto_session_tries and perf_counter() - getattr(self, "_auto_last", 0) < 1.0:
@@ -632,7 +819,7 @@ class MapFeature:
             result["spawn"] = next(iter(spawns.values()))
         if len(candidates) > 1 or result.get("spawn"):
             winner_id, ranked = None, []
-            if self.settings["recognition_mode"] == "fast" and len(candidates) > 1:
+            if self.settings["recognition_mode"] == "fast" and len(candidates) > 1 and (result.get("spawn") or len(candidates) <= 8):
                 slots = self.scorer.pick_slots(candidates, 3 if len(candidates) <= 8 else 6)
                 if slots:
                     ranked = self.scorer.rank(bgr, origin, placement, candidates, slots, min_icons=max(1, len(slots) - 1))
@@ -657,19 +844,20 @@ class MapFeature:
             return
         key = (result.get("map"), result.get("nightlord"), result.get("spawn"))
         old = self._auto_key
-        changed = any(o and o != n for o, n in zip(old, key)) if old else True
+        changed = not old or any(o and n and o != n for o, n in zip(old, key))  # a different map, Nightlord or spawn: a new run
         if changed:
             self.settings["criteria"], self.settings["constraints"] = {}, []
             for field, option in (("map", "map_override"), ("nightlord", "nightlord_override")):
                 if self.settings[option]:
                     self.settings["criteria"][field] = self.settings[option]
+            self.unpin()
         for field in ("map", "nightlord", "spawn"):
             if result.get(field):
                 self.settings["criteria"][field] = result[field]
-        self.settings["criteria"].pop("seed_id", None)
         if result.get("seed_id"):
             self.settings["criteria"]["seed_id"] = result["seed_id"]
-        self._auto_key = key
+            self.locked = (result.get("map"), result.get("nightlord"), result["seed_id"])
+        self._auto_key = tuple(n or o for o, n in zip(old or key, key)) if not changed else key
         self.index = 0
         parts = [result["map"].replace("_", " ").title()] if result.get("map") else []
         if result.get("nightlord"):
@@ -685,6 +873,22 @@ class MapFeature:
 
     # ---- hotkeys -------------------------------------------------------------------------------------------------------------------
     def actions(self) -> dict[str, Callable[[], None]]:
+        return {name: self._logged(name, call) for name, call in self._raw_actions().items()}
+
+    @staticmethod
+    def _logged(name: str, call: Callable[[], None]) -> Callable[[], None]:
+        """Every hotkey or controller action is noted in the log, and an error in one never reaches the input thread."""
+
+        def run() -> None:
+            diag.log("input", f"action {name}")
+            try:
+                call()
+            except Exception:
+                diag.error("input", f"action {name} failed")
+
+        return run
+
+    def _raw_actions(self) -> dict[str, Callable[[], None]]:
         return {
             "toggle_overlay": self.toggle_overlay,
             "next_pattern": lambda: self.step_pattern(1),
@@ -696,13 +900,14 @@ class MapFeature:
             "toggle_recognition": self.toggle_recognition,
             "toggle_click_mode": lambda: self.set_click_mode(not self.click_mode),
             "hide_label_at_cursor": self.hide_label_at_cursor,
+            "report_problem": self.report_problem,
+            "toggle_map_detection": lambda: self.set_option("map_enabled", not self.settings["map_enabled"]),
+            **self.host_actions,
             **self.timer.actions(),
         }
 
     def start_inputs(self) -> None:
         from lib.controller import ControllerManager
-        from lib.hotkeys import HotkeyManager
-
         if self.controller is None:
             self.controller = ControllerManager(self.root)
             self.controller.start()
@@ -721,8 +926,17 @@ class MapFeature:
         if self.controller is not None:
             self.controller.set_bindings(self.settings["pad_hotkeys"], actions)
 
+    def unbound_actions(self) -> int:
+        """How many actions have neither a keyboard hotkey nor a controller binding."""
+        return sum(1 for name in ACTIONS if not self.settings["hotkeys"].get(name) and not self.settings["pad_hotkeys"].get(name))
+
     def set_binding(self, action: str, text: str, pad: bool) -> None:
-        self.settings["pad_hotkeys" if pad else "hotkeys"][action] = text
+        table = self.settings["pad_hotkeys" if pad else "hotkeys"]
+        if text:
+            for other, used in table.items():
+                if used == text:
+                    table[other] = ""  # the key moves to the new action (two actions on one key would make one of them silently dead)
+        table[action] = text
         self.rebind()
         self.save()
         for listener in self.listeners:

@@ -112,39 +112,12 @@ def options_for(seeds: list[dict], criteria: dict[str, str], field: str) -> list
 # ---- Settings ---------------------------------------------------------------------------------------------------------------------------
 
 # Keyboard hotkeys use the pynput format ("<ctrl>+<alt>+m"); controller buttons are written "pad:back+dpad_up" (see lib/controller.py).
-DEFAULT_HOTKEYS: dict[str, str] = {
-    "toggle_overlay": "<ctrl>+<alt>+m",
-    "next_pattern": "<ctrl>+<alt>+<page_down>",
-    "previous_pattern": "<ctrl>+<alt>+<page_up>",
-    "toggle_labels": "<ctrl>+<alt>+l",
-    "cycle_label_level": "<ctrl>+<alt>+k",
-    "toggle_edit": "<ctrl>+<alt>+e",
-    "retry_detect": "<ctrl>+<alt>+r",
-    "toggle_recognition": "<ctrl>+<alt>+p",
-    "toggle_click_mode": "<ctrl>+<alt>+c",
-    "hide_label_at_cursor": "<ctrl>+<alt>+h",
-    "timer_start": "<ctrl>+<alt>+t",
-    "timer_plus": "<ctrl>+<alt>+<up>",
-    "timer_minus": "<ctrl>+<alt>+<down>",
-    "timer_reset": "<ctrl>+<alt>+<backspace>",
-    "toggle_timer": "",
-}
-# Default controller buttons (hold View/Back and press a D-pad direction), so they do not clash with the game's own buttons.
-DEFAULT_PAD_HOTKEYS: dict[str, str] = {
-    "toggle_overlay": "pad:back+dpad_up",
-    "next_pattern": "pad:back+dpad_right",
-    "previous_pattern": "pad:back+dpad_left",
-    "toggle_labels": "pad:back+dpad_down",
-    "retry_detect": "pad:back+y",
-    "toggle_recognition": "pad:back+x",
-    "toggle_click_mode": "",
-    "hide_label_at_cursor": "",
-    "timer_start": "",
-    "timer_plus": "",
-    "timer_minus": "",
-    "timer_reset": "",
-    "toggle_timer": "",
-}
+# The keys that earlier versions came with. They are no longer set by default (the player chooses); a saved binding equal to one of these is cleared once.
+LEGACY_HOTKEYS: dict[str, str] = {'toggle_overlay': '<ctrl>+<alt>+m', 'next_pattern': '<ctrl>+<alt>+<page_down>', 'previous_pattern': '<ctrl>+<alt>+<page_up>', 'toggle_labels': '<ctrl>+<alt>+l', 'cycle_label_level': '<ctrl>+<alt>+k', 'toggle_edit': '<ctrl>+<alt>+e', 'retry_detect': '<ctrl>+<alt>+r', 'toggle_recognition': '<ctrl>+<alt>+p', 'toggle_click_mode': '<ctrl>+<alt>+c', 'hide_label_at_cursor': '<ctrl>+<alt>+h', 'timer_start': '<ctrl>+<alt>+t', 'timer_plus': '<ctrl>+<alt>+<up>', 'timer_minus': '<ctrl>+<alt>+<down>', 'timer_reset': '<ctrl>+<alt>+<backspace>', 'toggle_timer': '', 'toggle_timer_edit': '', 'toggle_map_detection': '', 'toggle_armament_detection': '', 'toggle_character_detection': '', 'toggle_advanced_mode': '', 'toggle_detailed_scaling': ''}
+LEGACY_PAD_HOTKEYS: dict[str, str] = {'toggle_overlay': 'pad:back+dpad_up', 'next_pattern': 'pad:back+dpad_right', 'previous_pattern': 'pad:back+dpad_left', 'toggle_labels': 'pad:back+dpad_down', 'retry_detect': 'pad:back+y', 'toggle_recognition': 'pad:back+x', 'toggle_click_mode': '', 'hide_label_at_cursor': '', 'timer_start': '', 'timer_plus': '', 'timer_minus': '', 'timer_reset': '', 'toggle_timer': '', 'toggle_timer_edit': '', 'toggle_map_detection': '', 'toggle_armament_detection': '', 'toggle_character_detection': '', 'toggle_advanced_mode': '', 'toggle_detailed_scaling': ''}
+
+DEFAULT_HOTKEYS: dict[str, str] = {name: "" for name in LEGACY_HOTKEYS}  # no default keys: every player sets their own
+DEFAULT_PAD_HOTKEYS: dict[str, str] = {name: "" for name in LEGACY_PAD_HOTKEYS}
 
 
 def default_settings() -> dict:
@@ -170,6 +143,7 @@ def default_settings() -> dict:
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,
     "debug_view": False,  # draw the detection areas on the overlay
+    "hide_when_away": True,  # hide the overlays and pause the screen reading while another program is in front
     "map_enabled": True,  # the "Map" checkbox next to Overlay detection
     "recognition_mode": "fast",  # fast: check the 2-3 most telling buildings first; reliable: always compare all of them
     "font_family": "Segoe UI",
@@ -177,6 +151,8 @@ def default_settings() -> dict:
         "auto_overlay": True,  # and turn the overlay on once the pattern is known
         "calibration": {},  # manual alignment per screen size: {"1920x1080": {"scale":..,"x":..,"y":..}}
         "criteria_map": "",
+        "timer": {},  # see lib/timer_feature.py
+        "hotkeys_migrated": False,
     }
 
 
