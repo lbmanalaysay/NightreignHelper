@@ -14,6 +14,7 @@ import numpy as np
 
 from lib import diag
 from lib.focus import GameFocus
+from lib.lobby import LobbyDetector
 from lib.auto_detect import ICON_FAST_MARGIN, ICON_MARGIN, ICON_MIN_SCORE, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
 from lib.poi_icons import PoiIcons
 from lib.labels import LEVELS, load_overrides, nightlord_label, hidden_label
@@ -131,6 +132,8 @@ class MapFeature:
         self._shown_state = ""
         self.focus = GameFocus()
         self._away = False
+        self.lobby = LobbyDetector(path.dirname(path.abspath(maps_path)), screen_size)
+        self._lobby_seen = False  # set by the watching thread, handled on the Tk thread
         self.on_away: Callable[[bool], None] = lambda _away: None  # the main program hides the armament overlay with it
 
     @property
@@ -227,6 +230,34 @@ class MapFeature:
         self.auto_state = "idle"
         self.auto_info = ""
         self.changed()
+
+    def lobby_reset(self) -> None:
+        """The Expeditions menu is open: everything about the last expedition is forgotten, the timer too."""
+        diag.log("lobby", "Expeditions menu: map and timer reset")
+        self.settings.update(nightlord_override="", map_override="")
+        self._auto_session_tries = self._auto_best_fields = self._verify_left = 0
+        self._was_found = False
+        if self.timer.state != "waiting":
+            self.timer.stop()
+        self.reset_session()
+        self.save()
+
+    def watch_lobby(self, was: int) -> int:
+        """One look for the Expeditions menu; returns how many looks in a row have seen it. Two in a row reset, once."""
+        if not self.settings.get("lobby_reset", True) or self.away or not self.lobby.visible(self._grab):
+            return 0
+        if was == 1:
+            self._lobby_seen = True
+        return min(was + 1, 2)
+
+    def _lobby_loop(self) -> None:
+        seen = 0
+        while not self._stop.wait(0.8):
+            try:
+                seen = self.watch_lobby(seen)
+            except Exception as e:  # the screen cannot be read right now (locked, display changing)
+                diag.log("lobby", f"could not look: {e!r}")
+                self._stop.wait(5)
 
     def reset_criteria(self) -> None:
         self.settings["criteria"] = {k: v for k, v in (("map", self.settings["map_override"]), ("nightlord", self.settings["nightlord_override"])) if v}
@@ -551,6 +582,9 @@ class MapFeature:
     def tick(self) -> None:
         """Decides every 40 ms whether the overlay is visible and where the map is."""
         self._check_focus()
+        if self._lobby_seen:
+            self._lobby_seen = False
+            self.lobby_reset()
         try:
             self.timer.tick()
         except Exception as error:  # the timer must never take the map overlay down with it
@@ -598,6 +632,7 @@ class MapFeature:
         self._thread = Thread(target=self._track_loop, daemon=True)
         self._thread.start()
         self.timer.start_reading()
+        Thread(target=self._lobby_loop, daemon=True).start()
         self._tick_loop()
 
     def _tick_loop(self) -> None:

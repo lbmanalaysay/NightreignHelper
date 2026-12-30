@@ -143,6 +143,7 @@ def default_settings() -> dict:
         "map_override": "",  # "" = recognize the map type automatically, otherwise the id of the map the player chose
         "auto_identify": True,
     "debug_view": False,  # draw the detection areas on the overlay
+    "lobby_reset": True,  # start fresh (map and timer) when the Expeditions menu opens
     "hide_when_away": True,  # hide the overlays and pause the screen reading while another program is in front
     "map_enabled": True,  # the "Map" checkbox next to Overlay detection
     "recognition_mode": "fast",  # fast: check the 2-3 most telling buildings first; reliable: always compare all of them

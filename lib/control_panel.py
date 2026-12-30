@@ -211,6 +211,9 @@ class ControlPanel(QWidget):
         self.away_switch = ToggleRow("Hide overlays outside the game", "Also pauses screen reading while another program is in front. The timer keeps counting.")
         self.away_switch.changed.connect(lambda on: self.feature.set_option("hide_when_away", on))
         col.addWidget(self.away_switch)
+        self.lobby_switch = ToggleRow("Start fresh in the Expeditions menu", "Resets the map and the timer when you open the menu where the Nightlord is chosen.")
+        self.lobby_switch.changed.connect(lambda on: self.feature.set_option("lobby_reset", on))
+        col.addWidget(self.lobby_switch)
 
     def _armament(self, col) -> None:
         section = Section("Armaments", expanded=True)
@@ -616,6 +619,7 @@ class ControlPanel(QWidget):
                 box.setChecked(value)
                 box.blockSignals(False)
         self.away_switch.set_value(bool(self.feature.settings.get("hide_when_away", True)))
+        self.lobby_switch.set_value(bool(self.feature.settings.get("lobby_reset", True)))
         self.character_detection.set_value(state["character_detection"])
         self.advanced.set_value(state["advanced"])
         self.detailed.set_value(state["detailed"])
