@@ -153,3 +153,19 @@ def test_countdown_stands_still_while_adjusting(monkeypatch):
     down[0] = False
     queued.pop()()
     assert timer.elapsed() == 101  # released: the 2 seconds are taken off
+
+
+def test_overlay_is_hidden_in_the_lobby_and_before_the_game_is_seen():
+    from types import SimpleNamespace
+
+    from lib.timer_feature import TimerFeature
+
+    feature = SimpleNamespace(away=False, in_lobby=False, settings={}, focus=SimpleNamespace(probed=True, seen_game=False))
+    timer = SimpleNamespace(settings={"show": True}, edit_mode=False, state="waiting", feature=feature)
+    assert TimerFeature.overlay_hidden(timer)  # the game was not started yet
+    feature.focus.seen_game = True
+    assert not TimerFeature.overlay_hidden(timer)
+    feature.in_lobby = True
+    assert TimerFeature.overlay_hidden(timer)
+    timer.edit_mode = True
+    assert not TimerFeature.overlay_hidden(timer)

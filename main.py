@@ -1,6 +1,7 @@
 # --------------------------- Imports --------------------------#
 from tkinter import Tk, Toplevel, Button, Label, StringVar, OptionMenu, PhotoImage, Frame, LEFT, TOP, RAISED
 from threading import Thread, Event, Lock
+from concurrent.futures import ThreadPoolExecutor
 from argparse import ArgumentParser
 from traceback import format_exc
 from numpy import ndarray, array
@@ -14,7 +15,7 @@ from cv2 import cvtColor, threshold, bitwise_and, resize, morphologyEx, getStruc
 from inspect import getfullargspec
 from typing import Any, Callable
 from functools import lru_cache
-from os import getenv, listdir
+from os import environ, getenv, listdir
 import json
 import sys
 
@@ -88,6 +89,8 @@ current_menu_state_lock: Lock = Lock()
 current_character_id: int = 0
 current_character_id_lock: Lock = Lock()
 
+OCR_POOL = ThreadPoolExecutor(max_workers=len(OCR_FALLBACK_TOPHAT_VARIANTS))  # the cleaned-up readings, side by side
+environ.setdefault("OMP_THREAD_LIMIT", "1")  # one thread per Tesseract process, so parallel readings do not fight for the cores
 previous_imgs_lock: Lock = Lock()
 previous_imgs: dict[str, ndarray | None] = {
     ARMAMENT_DETECTION_DEFAULT: None,
@@ -128,7 +131,7 @@ advanced_armament_feedback_label: Label
 replace_basic_armament_feedback_label: Label
 replace_advanced_armament_feedback_label: Label
 current_character_var: StringVar
-current_character_dropdown: OptionMenu | None = None
+current_character_label: Label | None = None
 
 last_screengrab: Image.Image | None = None
 last_screengrab_gray: ndarray | None = None
@@ -256,19 +259,25 @@ def on_character_selected(e) -> None:
             current_character_id = 0
 
 
-def create_character_dropdown() -> None:
-    global current_character_dropdown, current_character_var
+def show_character_name(*_) -> None:
+    name = current_character_var.get()
+    current_character_label.config(text="" if name == NO_CHARACTER else name)
 
-    if current_character_dropdown:
-        current_character_dropdown.destroy()
+
+def create_character_dropdown() -> None:
+    """The character's name at the top left (chosen in the menu, or recognized), and the menu of the classic window."""
+    global current_character_label, current_character_var
+
+    if current_character_label:
+        current_character_label.destroy()
+    current_character_label = Label(root, fg="white", bg="black", font=("Arial", current_character_label_font_size))
+    relx, rely = get_ui_element_coordinates_rel("character_dropdown", screen_width_ui, screen_height_ui)
+    current_character_label.place(relx=relx, rely=rely, anchor="ne")
+    if not current_character_var.trace_info():
+        current_character_var.trace_add("write", show_character_name)
 
     current_character: dict | None = get_current_character_spec()
     current_character_var.set(current_character["name"] if current_character else NO_CHARACTER)
-    current_character_dropdown = OptionMenu(root, current_character_var, NO_CHARACTER, *get_all_character_names(), command=on_character_selected)
-    current_character_dropdown.config(bg="black", fg="white", font=("Arial", current_character_label_font_size), bd=0, highlightthickness=0)
-    current_character_dropdown["menu"].config(bg="black", fg="white", font=("Arial", current_character_label_font_size))
-    relx, rely = get_ui_element_coordinates_rel("character_dropdown", screen_width_ui, screen_height_ui)
-    current_character_dropdown.place(relx=relx, rely=rely, anchor="ne")
 
     create_control_character_menu()
     root.update_idletasks()
@@ -970,11 +979,14 @@ def run_ocr_with_fallback(eff_detection_id: str, cropped: ndarray, img_for_ocr: 
     text = run_ocr(eff_detection_id, img_for_ocr)
     if is_valid is None or is_valid(text):
         return text, False
+    variants = []
     for kernel_1080p, level in OCR_FALLBACK_TOPHAT_VARIANTS:
         kernel = max(3, int(round(kernel_1080p * screen_height_real / 1080))) | 1
         tophat = morphologyEx(cropped, MORPH_TOPHAT, getStructuringElement(MORPH_RECT, (kernel, kernel)))
         _, variant = threshold(tophat, level, 255, THRESH_BINARY_INV)
-        variant_text = run_ocr(eff_detection_id, variant)
+        variants.append(variant)
+    # Each reading is its own Tesseract process, so reading the variants side by side costs about the time of one.
+    for variant_text in OCR_POOL.map(lambda image: run_ocr(eff_detection_id, image), variants):
         if is_valid(variant_text):
             return variant_text, True
     return text, False
@@ -995,7 +1007,7 @@ def detect_text(detection_id: str, is_valid: Callable[[str], bool] | None = None
 
     # To avoid unnecessary processing, we check if the image has changed since the last detection.
     with previous_imgs_lock, previous_matches_lock:
-        if not are_images_different(previous_imgs[eff_detection_id], cropped):
+        if same_picture(previous_imgs[eff_detection_id], img_for_ocr):
             return previous_matches[eff_detection_id]
 
     # To save time and resources in future detection of the same armament, we generate a pixel set

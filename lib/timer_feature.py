@@ -194,6 +194,7 @@ class TimerFeature:
 
     def start(self, day: int | None = None, at: float = 0.0, how: str = "manual") -> None:
         """Day `day` (default: the next one) started `at` seconds ago."""
+        self.feature.in_lobby = False
         if day is None:
             day = self.day if self.state in ("waiting", "running") else (2 if self.day == 1 else 1)
         self.day, self.state, self.t0 = day, "running", monotonic() - at
@@ -256,7 +257,7 @@ class TimerFeature:
     def view(self) -> dict:
         """Everything the overlay draws (also used by the tests)."""
         elapsed = self.elapsed()
-        out = {"status": self.status_text(), "main": "--:--", "label": "", "color": NORMAL_COLOR, "event": "", "clock": ""}
+        out = {"status": self.status_text(), "main": "--:--", "label": "", "color": NORMAL_COLOR, "event": "", "clock": "", "compact": self.state != "running"}
         if self.state != "running":
             return out
         nxt = self.next_mark(elapsed)
@@ -389,8 +390,21 @@ class TimerFeature:
             self.overlay = TimerOverlay(self)
         return self.overlay
 
+    def overlay_hidden(self) -> bool:
+        """Off screen when switched off, while the game is not in front (or was not started yet) and in the lobby."""
+        if not self.settings["show"]:
+            return True
+        if self.edit_mode:
+            return False
+        if getattr(self.feature, "away", False):
+            return True
+        focus = getattr(self.feature, "focus", None)
+        if focus is not None and focus.probed and not focus.seen_game and self.feature.settings.get("hide_when_away", True):
+            return True
+        return self.state == "done" or (self.state == "waiting" and getattr(self.feature, "in_lobby", False))
+
     def update_overlay(self) -> None:
-        if not self.settings["show"] or (getattr(self.feature, "away", False) and not self.edit_mode):
+        if self.overlay_hidden():
             if self.overlay is not None and self.overlay.isVisible():
                 self.overlay.hide()
             return

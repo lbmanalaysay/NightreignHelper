@@ -72,6 +72,9 @@ ACTION_GROUPS = [
 
 
 class MapFeature:
+    in_lobby = False  # the Expeditions or character screen was seen and no expedition has shown up since
+    _buildings_first = False  # "Recognize again" reads the buildings before the spawn point
+
     def __init__(self, root, maps_path: str, settings_path: str, screen_size: tuple[int, int], data_path: str):
         self.root = root
         self.maps_path = maps_path
@@ -227,6 +230,8 @@ class MapFeature:
     def reset_session(self) -> None:
         """A run is over: forget the pattern and hide the overlay (called by the timer after the final ring of Day 2)."""
         self.cleared.reset()
+        self.tracker.forget()
+        self._buildings_first = False
         self.unpin()
         self.reset_criteria()
         self.settings["overlay_enabled"] = False
@@ -246,6 +251,7 @@ class MapFeature:
         if self.timer.state != "waiting":
             self.timer.stop()
         self.reset_session()
+        self.in_lobby = True
         self.save()
 
     def watch_lobby(self, was: int) -> int:
@@ -553,6 +559,8 @@ class MapFeature:
         self._auto_key = ()
         self.auto_info = ""
         self._retry = True
+        self._buildings_first = True
+        self.tracker.forget()
         self._auto_blocked = False
         self.auto_state = "looking"
         self.auto_details = ["Trying again…"]
@@ -789,6 +797,7 @@ class MapFeature:
         if opened:
             if not self._still_locked(placement):
                 self._unlock()
+                self.auto_state = "looking"
                 return
             self._verify_left = 3 if closed_for > REVERIFY_AFTER else 0
             self._verify_at = 0.0
@@ -812,14 +821,17 @@ class MapFeature:
             if self.auto_state in ("found", "unclear", "looking") and not self._retry:
                 self.auto_state = "idle" if self.auto_state != "unclear" else self.auto_state
             return
+        self.in_lobby = False
         self._last_frame = (bgr, origin, placement)
         now = perf_counter()
         closed_for, self._seen_at = now - self._seen_at, now
-        opened = not self._was_found or self._retry  # the map was just opened, or the player asked again
+        # A frame or two without a match (zooming) is not the map being opened again.
+        opened = self._retry or (not self._was_found and (self.locked is None or closed_for > 1.0))
+        self._was_found = True
         if opened:
-            self._was_found, self._retry = True, False
+            self._retry = False
             self._auto_session_tries, self._auto_best_fields = 0, 0
-            if self.settings["auto_identify"]:
+            if self.settings["auto_identify"] and self.locked is None:
                 self.auto_state = "looking"
         if self.settings["auto_identify"]:
             self._check_lock(placement, bgr, origin, opened, closed_for)
@@ -850,7 +862,6 @@ class MapFeature:
         width, height = self.screen_size
         details: list[str] = []
         result: dict = {"map": placement.variant}
-        details.append(f"Map: {placement.variant.replace('_', ' ').title()} ({placement.inliers} matches)")
         forced_nightlord = self.settings["nightlord_override"]
         found = None
         if forced_nightlord:
@@ -868,8 +879,21 @@ class MapFeature:
                 details.append(f"Nightlord: {nightlord_label(found[0])} ({found[1]} matches)")
             else:
                 details.append("Nightlord: not recognized (choose it in the menu)")
+        details.append(f"Map: {placement.variant.replace('_', ' ').title()} ({placement.inliers} matches)")
         nightlord = result.get("nightlord")
         candidates = [s for s in self.seeds if s["map"] == placement.variant and (not nightlord or s.get("nightlord") == nightlord)]
+        if self._buildings_first and nightlord and len(candidates) > 1:
+            ranked = self.scorer.rank(bgr, origin, placement, candidates)
+            winner_id = pick_seed(ranked)
+            if winner_id:
+                seed = next(s for s in candidates if s["id"] == winner_id)
+                result["seed_id"] = winner_id
+                if any(p.get("category") == "spawn" for p in seed.get("pois", [])):
+                    result["spawn"] = seed_value(seed, "spawn")
+                details.append(f"Buildings: #{winner_id} ({ranked[0][0]:.2f})")
+                self.auto_details = details
+                self.log(" | ".join(details))
+                return result
         spawns: dict[tuple[float, float], str] = {}
         for seed in candidates:
             for poi in seed.get("pois", []):

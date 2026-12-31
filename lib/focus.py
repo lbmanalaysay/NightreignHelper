@@ -43,6 +43,7 @@ class GameFocus:
         self.probe = probe
         self.own_pid = os.getpid() if own_pid is None else own_pid
         self.seen_game = False
+        self.probed = False  # whether the window in front can be known at all (Windows)
         self.in_front = True
 
     def update(self) -> bool:
@@ -50,6 +51,7 @@ class GameFocus:
         if info is None:  # between two windows: keep what was known
             return self.in_front
         pid, exe = info
+        self.probed = True
         if exe == GAME_EXE:
             self.seen_game = True
         self.in_front = exe in (GAME_EXE, "") or pid == self.own_pid or not self.seen_game

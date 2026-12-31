@@ -13,11 +13,14 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from lib.map_variant import VariantClassifier
+
 MAP_SIZE = 1536  # pixels of resources/maps/*.webp, which is the coordinate system of the POIs
 REFERENCE_SCALE = 0.5  # the reference maps are matched at half size: the map is about 0.48 of its size on a 1080p screen
 # Where the in-game map panel is, as fractions of a 1920x1080 screen: (left, top, right, bottom). Only this area is looked at.
 DEFAULT_PANEL = (1090 / 1920, 165 / 1080, 1835 / 1920, 920 / 1080)
 MIN_INLIERS = 12
+SURE_INLIERS = 40  # with this many matches on the default map the other references need not be tried
 VARIANTS = ["default", "mountaintop", "crater", "rotted_woods", "noklateo"]
 
 # low: the least work (good for weak PCs), balanced: the default, full: the most responsive.
@@ -45,6 +48,8 @@ class MapPlacement:
 
 class MapTracker:
     _last_full = 0.0
+    confirmed: str | None = None  # the map type its own special area has proven, during this expedition
+    _checked_at = 0.0
 
     def __init__(self, maps_path: str, preset: str = "balanced", panel: tuple[float, float, float, float] = DEFAULT_PANEL):
         self.maps_path = maps_path
@@ -54,6 +59,7 @@ class MapTracker:
         self.references: dict[str, tuple] = {}  # variant -> (keypoint positions, descriptors)
         self.matcher = cv2.BFMatcher()
         self.last: MapPlacement | None = None
+        self.classifier = VariantClassifier(maps_path)
         self.set_preset(preset)
 
     def set_preset(self, preset: str) -> None:
@@ -130,10 +136,38 @@ class MapTracker:
                 continue
             if best is None or placement.inliers > best.inliers:
                 best = placement
+            if variants is None and variant == "default" and count >= SURE_INLIERS:
+                break  # the position is certain; which of the five maps it is gets decided by check_type
         if best is not None:
+            if variants is None:
+                self.check_type(panel, best, (x0, y0))
             best.seconds = perf_counter() - started
             self.last = best
         return best
+
+    def forget(self) -> None:
+        """A new expedition: the map type has to be proven again."""
+        self.last, self.confirmed, self._checked_at = None, None, 0.0
+
+    def check_type(self, gray: np.ndarray, placement: MapPlacement, origin: tuple[int, int] | None = None) -> MapPlacement:
+        """
+        The feature match gives the position but often the wrong map type, since the maps share most of their artwork: the type is
+        decided by the area where each special map differs from the default one.
+        """
+        now = perf_counter()
+        if self.confirmed == placement.variant and now - self._checked_at < 0.5:
+            return placement
+        if origin is None:
+            x0, y0, x1, y1 = self.panel_rect(gray.shape[1], gray.shape[0])
+            panel = gray[y0:y1, x0:x1]
+        else:
+            (x0, y0), panel = origin, gray
+        scores = self.classifier.scores(panel, placement.scale, placement.x - x0, placement.y - y0)
+        kind = self.classifier.classify(scores, self.confirmed)
+        if kind is not None:
+            self.confirmed, self._checked_at = kind, now
+            placement.variant = kind
+        return placement
 
     def track(self, gray: np.ndarray, origin: tuple[int, int] | None = None, only: str | None = None) -> MapPlacement | None:
         """
@@ -145,7 +179,7 @@ class MapTracker:
         if self.last is not None:
             placement = self.locate(gray, [self.last.variant], origin)
             if placement is not None:
-                return placement
+                return self.check_type(gray, placement, origin)
             # Trying all the maps is five times slower, so after a miss (fast zooming blurs the map) it is only done once a second
             if perf_counter() - self._last_full < 1.0:
                 return None

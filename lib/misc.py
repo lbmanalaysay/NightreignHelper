@@ -164,6 +164,16 @@ def are_images_different(previous_img: ndarray | None, current_img: ndarray, cut
     return get_image_difference(previous_img, current_img) >= cutoff
 
 
+def same_picture(previous: ndarray | None, current: ndarray) -> bool:
+    """
+    Whether two black-and-white pictures of a text show the same thing (a handful of pixels may flicker). The image hash is far
+    too coarse for this: two different names can look the same to it.
+    """
+    if previous is None or previous.shape != current.shape:
+        return False
+    return int((previous != current).sum()) <= current.size * 0.002
+
+
 class ImageCache:
     def __init__(self):
         self.cache: dict[str, Image.Image] = {}

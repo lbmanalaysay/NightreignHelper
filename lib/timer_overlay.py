@@ -75,6 +75,19 @@ class TimerOverlay(QWidget):
         d = self.data
         color = QColor(d["color"])
         back = QColor(10, 12, 18, int(255 * s["opacity"] / 100))
+        if d.get("compact") and not self.editing:  # no countdown yet: only a small line saying what it is waiting for
+            font = QFont("Segoe UI")
+            font.setBold(True)
+            font.setPixelSize(max(8, int(14 * k)))
+            p.setFont(font)
+            width = min(self.width() - 4, p.fontMetrics().horizontalAdvance(d["status"]) + 24 * k)
+            pill = QRectF(self.width() - 2 - width, self.height() - 2 - 28 * k, width, 28 * k)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(back)
+            p.drawRoundedRect(pill, 8 * k, 8 * k)
+            p.setPen(QColor("#c9d1e0"))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, d["status"])
+            return
         if d["color"] != "#ffffff":  # a warning: the frame takes its color (there is no frame otherwise)
             p.setPen(QPen(color, 3 * k))
         else:
