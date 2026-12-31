@@ -5,16 +5,16 @@ import numpy as np
 
 from lib.cleared import ClearedTracker, key
 
-PLACE = SimpleNamespace(scale=1.0, x=0.0, y=0.0)
-RUINS = {"x": 100, "y": 100, "category": "major_base", "label": "X: Ruins"}
-CHURCH = {"x": 200, "y": 100, "category": "minor_base", "label": "X: Church - Fire"}
+PLACE = SimpleNamespace(scale=0.48, x=0.0, y=0.0)  # the normal zoom on a 1080p screen
+RUINS = {"x": 100 / 0.48, "y": 100 / 0.48, "category": "major_base", "label": "X: Ruins"}
+CHURCH = {"x": 200 / 0.48, "y": 100 / 0.48, "category": "minor_base", "label": "X: Church - Fire"}
 
 
 def picture(circle: bool):
     panel = np.full((300, 300, 3), (90, 110, 110), np.uint8)
     for at in (RUINS, CHURCH):
         if circle:
-            cv2.circle(panel, (at["x"], at["y"]), 5, (40, 190, 240), -1)  # gold (BGR)
+            cv2.circle(panel, (round(at["x"] * 0.48), round(at["y"] * 0.48)), 5, (40, 190, 240), -1)  # gold (BGR)
     return panel
 
 
@@ -28,3 +28,21 @@ def test_gold_circle_clears_after_two_readings_and_returns_after_three():
     assert tracker.keys
     tracker.update(picture(False), (0, 0), PLACE, [RUINS])
     assert not tracker.keys
+
+
+def test_field_boss_is_found_beside_its_point_and_a_grace_is_not_a_dragon():
+    boss = {"x": 150 / 0.48, "y": 150 / 0.48, "category": "field_boss", "label": "X: Dragon"}
+    tracker = ClearedTracker("resources", (1920, 1080))
+    dragon = cv2.imread("resources/cleared/dragon_gray_64.png")
+    panel = picture(False)
+    panel[126:149, 126:149] = dragon  # drawn up and to the left of the point, as the game often does
+    assert tracker.look(panel, (0, 0), PLACE, [boss]) == {key(boss): True}
+    land = cv2.resize(cv2.imread("resources/maps/default.webp"), None, fx=0.48, fy=0.48, interpolation=cv2.INTER_AREA)
+    grace = land[200:500, 200:500].copy()
+    grace[136:165, 136:165] = cv2.imread("tests/data/grace.png")  # a site of grace as the game draws it
+    assert tracker.look(grace, (0, 0), PLACE, [boss]) == {key(boss): False}
+
+
+def test_zoomed_map_is_not_judged():
+    zoomed = SimpleNamespace(scale=1.2, x=0.0, y=0.0)
+    assert ClearedTracker("resources", (1920, 1080)).look(picture(True), (0, 0), zoomed, [RUINS]) == {}

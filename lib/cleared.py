@@ -1,9 +1,11 @@
 """
 Which places the game's map shows as cleared, so their dot and label can be taken off:
-a gold grace circle on the icon (small) or instead of it (field bosses), and a Sorcerer's Rise whose tower turned blue.
-Only the known points of the pattern are looked at, a few pixels around each one.
+a gold grace circle on the icon, and a Sorcerer's Rise whose tower turned blue. A field boss icon (a dragon, gray or red)
+is often drawn well away from its point of the pattern, so the dragon is looked for around the point, then the circle on it.
+Only the known points of the pattern are looked at, and only near the map's normal zoom (the icons change size when zoomed).
 """
 
+from glob import glob
 from os import path
 
 import cv2
@@ -12,6 +14,11 @@ import numpy as np
 CATEGORIES = ("major_base", "minor_base", "field_boss", "evergaol")  # not the castle: it is cleared part by part
 GOLD_MIN, GOLD_RING_MAX = 0.18, 0.09  # share of gold pixels at the icon's middle, and in a ring around it (a golden building is no circle)
 RISE_MIN = 0.72  # how like the blue tower it has to be
+DRAGON_MIN = 0.45  # how like a field boss icon it has to be
+DRAGON_GOLD_MIN = 0.12  # the dragon already says where to look, so a fainter circle is enough
+DRAGON_REACH = 20  # pixels around the point of a field boss (at 1080p, normal zoom)
+NORMAL_SCALE = 0.48  # size of the map on a 1080p screen when it is not zoomed
+ZOOM_LIMIT = 0.15
 TO_HIDE, TO_SHOW = 2, 3  # readings in a row before a place is taken off, or put back
 
 
@@ -47,6 +54,9 @@ class ClearedTracker:
         self.unit = screen_size[1] / 1080
         rise = cv2.imread(path.join(resources_path, "cleared", "rise.png"))
         self.rise = None if rise is None else _blue(rise)
+        # gray and red dragon, each at a few sizes
+        dragons = (cv2.imread(name) for name in sorted(glob(path.join(resources_path, "cleared", "dragon_*.png"))))
+        self.dragons = [picture for picture in dragons if picture is not None]
         self.reset()
 
     def reset(self) -> None:
@@ -55,6 +65,8 @@ class ClearedTracker:
 
     def look(self, panel: np.ndarray, origin: tuple[int, int], placement, pois: list[dict]) -> dict[str, bool]:
         """{key: looks cleared} for every point that is inside the map panel right now."""
+        if abs(placement.scale / self.unit / NORMAL_SCALE - 1) > ZOOM_LIMIT:
+            return {}  # zoomed: what was found earlier stays
         if abs(self.unit - 1) > 0.01:
             panel = cv2.resize(panel, None, fx=1 / self.unit, fy=1 / self.unit, interpolation=cv2.INTER_AREA if self.unit > 1 else cv2.INTER_CUBIC)
         hsv = cv2.cvtColor(cv2.GaussianBlur(panel, (0, 0), 0.7), cv2.COLOR_BGR2HSV)
@@ -75,11 +87,35 @@ class ClearedTracker:
                     continue
                 area = blue[y - 30 : y + 31, x - 20 : x + 21]
                 found[key(poi)] = float(np.nan_to_num(cv2.matchTemplate(area, self.rise, cv2.TM_CCOEFF_NORMED)).max()) >= RISE_MIN
+            elif poi.get("category") == "field_boss":
+                found[key(poi)] = self._dragon_cleared(panel, middle, around, x, y)
             else:
                 window = middle[y - 6 : y + 7, x - 6 : x + 7]
                 at = np.unravel_index(window.argmax(), window.shape)
                 found[key(poi)] = bool(window[at] >= GOLD_MIN and around[y - 6 + at[0], x - 6 + at[1]] <= GOLD_RING_MAX)
         return found
+
+    def _dragon_cleared(self, panel: np.ndarray, middle: np.ndarray, around: np.ndarray, x: int, y: int) -> bool:
+        """A dragon icon near the point with the gold circle on it. A grace of its own nearby is not a dragon."""
+        for picture in self.dragons:
+            half = picture.shape[0] // 2
+            left, top = max(0, x - DRAGON_REACH - half), max(0, y - DRAGON_REACH - half)
+            area = panel[top : y + DRAGON_REACH + half + 1, left : x + DRAGON_REACH + half + 1]
+            if area.shape[0] < picture.shape[0] or area.shape[1] < picture.shape[1]:
+                continue
+            match = np.nan_to_num(cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED))
+            for _ in range(3):  # there can be more than one dragon around the point
+                _, value, _, (mx, my) = cv2.minMaxLoc(match)
+                if value < DRAGON_MIN:
+                    break
+                cx, cy = left + mx + half, top + my + half
+                window = middle[cy - 3 : cy + 4, cx - 3 : cx + 4]
+                if window.size:
+                    at = np.unravel_index(window.argmax(), window.shape)
+                    if window[at] >= DRAGON_GOLD_MIN and around[cy - 3 + at[0], cx - 3 + at[1]] <= GOLD_RING_MAX:
+                        return True
+                match[max(0, my - 10) : my + 11, max(0, mx - 10) : mx + 11] = 0
+        return False
 
     def update(self, panel: np.ndarray, origin: tuple[int, int], placement, pois: list[dict]) -> bool:
         """Counts this reading in. True when the set of cleared places changed."""
