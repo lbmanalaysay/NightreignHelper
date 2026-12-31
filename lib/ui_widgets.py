@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QAbstractButton, QSizeGrip, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QSizeGrip, QComboBox, QFontComboBox, QFrame, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget, QSpinBox
 
 BG = "#11141b"
 CARD = "#1a1f2a"
@@ -67,6 +67,13 @@ class NoScrollComboBox(QComboBox):
 
 class NoScrollFontComboBox(QFontComboBox):
     """The list of the fonts installed on the computer; the mouse wheel does not change it."""
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class NoScrollSpinBox(QSpinBox):
+    """A number box that the mouse wheel does not change."""
 
     def wheelEvent(self, event):
         event.ignore()
@@ -290,7 +297,7 @@ class TitleBar(QWidget):
 
 def shrinkable(root: QWidget) -> None:
     """Lets buttons, drop-downs and check boxes get narrower than their text wants, so the window can be made small without cutting content."""
-    from PySide6.QtWidgets import QCheckBox, QPushButton, QSizePolicy, QSpinBox
+    from PySide6.QtWidgets import QCheckBox, QPushButton, QSizePolicy
 
     for w in root.findChildren(QComboBox):
         w.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)

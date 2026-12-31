@@ -11,9 +11,10 @@ It only looks at the screen. It does not read the game's memory or change its fi
 | | |
 |---|---|
 | **Map** | Recognizes the map, Nightlord, your spawn and building icons, narrows down which of the 320 map patterns you got, and labels the places on your in-game map. |
+| **Cleared places** | A place is taken off once the game shows its grace circle (a Sorcerer's Rise turns blue). |
 | **Ring timer** | Starts from the Day banner, counts down to each ring closing and beeps before it does. |
 | **Weapon hints** | ✔️ the stats suit your character well enough, ⭐ they suit it very well, 🧤 it is your character's favored weapon type. |
-| **Fresh start** | Opening the Expeditions menu clears the map and timer for the next run. |
+| **Fresh start** | Opening the Expeditions menu or the character screen clears the map and timer for the next run. |
 | **Out of the way** | Overlays hide while you are in another program. |
 | **Updates** | One button downloads the new version and restarts. |
 

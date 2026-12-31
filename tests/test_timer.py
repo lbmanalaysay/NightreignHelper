@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from lib import timer_feature as tf
 
 
@@ -120,3 +121,35 @@ def test_adjust_does_not_save():
     for _ in range(20):
         t.adjust(1)
     assert f.saves == saved and abs(t.elapsed() - 120) < 1
+
+
+def test_read_areas_cover_the_game_text():
+    from types import SimpleNamespace
+    from lib.timer_feature import TimerFeature
+
+    # where the text sits in a 1920x1080 screenshot: the tide messages (one and two lines) and the DAY banner
+    texts = [(1588, 180, 1881, 203), (1617, 160, 1881, 215), (820, 565, 1105, 638)]
+    for scale in (1, 4 / 3, 2):
+        screen = SimpleNamespace(screen_size=(int(1920 * scale), int(1080 * scale)))
+        boxes = [box for box, _kind in TimerFeature._regions(SimpleNamespace(feature=screen))]
+        for left, top, right, bottom in texts:
+            assert any(b[0] <= left * scale and b[1] <= top * scale and b[2] >= right * scale and b[3] >= bottom * scale for b in boxes)
+
+
+def test_countdown_stands_still_while_adjusting(monkeypatch):
+    from lib import timer_feature
+
+    now = [1000.0]
+    monkeypatch.setattr(timer_feature, "monotonic", lambda: now[0])
+    queued = []
+    feature = SimpleNamespace(root=SimpleNamespace(after=lambda _ms, f: queued.append(f)), settings={}, data_path="", save=lambda: None, screen_size=(1920, 1080), away=False)
+    timer = timer_feature.TimerFeature(feature)
+    timer.update_overlay = lambda: None
+    timer.start(1, 100.0)
+    down = [True]
+    timer.hold_adjust("", -1, lambda: down[0])
+    now[0] += 2
+    assert timer.elapsed() == 99  # frozen: only the adjustment moved it
+    down[0] = False
+    queued.pop()()
+    assert timer.elapsed() == 101  # released: the 2 seconds are taken off

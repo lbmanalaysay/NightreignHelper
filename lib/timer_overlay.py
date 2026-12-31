@@ -147,11 +147,3 @@ class TimerOverlay(QWidget):
             self._drag, self._resizing = None, False
             self.timer.settings["x"], self.timer.settings["y"] = self.x(), self.y()
             self.timer.feature.save()
-
-    def wheelEvent(self, event) -> None:
-        if self.editing:
-            s = self.timer.settings
-            s["scale"] = round(max(MIN_SCALE, min(MAX_SCALE, s["scale"] * (1.08 if event.angleDelta().y() > 0 else 1 / 1.08))), 3)
-            self._apply_geometry_keep_corner()
-            self.timer.feature.save()
-            self.update()

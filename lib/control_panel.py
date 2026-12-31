@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QFileDialog, QSpinBox, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from lib.controller import describe_hotkey, pad_hotkey_text
 from lib.keys import to_hotkey
@@ -14,7 +14,7 @@ from lib.pattern_picker import load_icon
 from lib.map_feature import ACTIONS
 from lib.map_tracker import PERFORMANCE_PRESETS
 from lib.updater import Updater, restart
-from lib.ui_widgets import shrinkable, make_frameless, NoScrollFontComboBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
+from lib.ui_widgets import shrinkable, make_frameless, NoScrollFontComboBox, NoScrollSpinBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 # In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
 MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo")
@@ -104,7 +104,8 @@ class ControlPanel(QWidget):
         if host.icon_path:
             self.setWindowIcon(QIcon(host.icon_path))
         self.setStyleSheet(STYLE)
-        self.resize(460, 820)
+        screen = self.screen().availableGeometry()
+        self.resize(min(940, screen.width() - 40), min(760, screen.height() - 60))  # two columns, so there is little to scroll
         self.setMinimumSize(300, 300)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -115,9 +116,15 @@ class ControlPanel(QWidget):
         make_frameless(self, f"{self.host.title}   v{self.host.version}", outer)
         page = QWidget()
         scroll.setWidget(page)
-        col = QVBoxLayout(page)
-        col.setContentsMargins(14, 14, 14, 14)
-        col.setSpacing(10)
+        whole = QVBoxLayout(page)
+        whole.setContentsMargins(14, 14, 14, 14)
+        whole.setSpacing(10)
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        col, right = QVBoxLayout(), QVBoxLayout()  # left: what is used while playing; right: timer and setup
+        for side in (col, right):
+            side.setSpacing(10)
+            columns.addLayout(side, 1)
         self.feature.host_actions = {
             "toggle_armament_detection": self.host.toggle_enabled,
             "toggle_character_detection": self.host.toggle_character_detection,
@@ -131,17 +138,19 @@ class ControlPanel(QWidget):
         self.more_timer = Section("Ring timer", expanded=False)
         for part in (self.more_arm, self.more_map, self.more_timer):
             self.more.add(part)
-        self._update_row(col)
+        self._update_row(whole)
+        whole.addLayout(columns)
         self._header(col)
         self._armament(col)
         self._map(col)
-        self._timer_section(col)
-        col.addWidget(self.more)
+        self._timer_section(right)
+        right.addWidget(self.more)
         self.check_button = QPushButton("Check for updates")
         self.check_button.clicked.connect(self.updater.check)
         self.more.add(self.check_button)
-        self._controls(col)
+        self._controls(right)
         col.addStretch(1)
+        right.addStretch(1)
         shrinkable(self)
         self.refreshers: list = []
         feature.listeners.append(self.refresh_map)
@@ -203,6 +212,10 @@ class ControlPanel(QWidget):
         self.map_box.toggled.connect(lambda on: self.feature.set_option("map_enabled", on))
         checks.addWidget(self.arm_box)
         checks.addWidget(self.map_box)
+        self.timer_box = QCheckBox("Ring timer")
+        self.timer_box.setToolTip("The timer on screen, reading the game's messages and the warning sounds")
+        self.timer_box.toggled.connect(lambda on: self.feature.timer.set_option("show", on))
+        checks.addWidget(self.timer_box)
         checks.addStretch(1)
         detection.addLayout(checks)
         detection.addWidget(muted(QLabel("Works only with the game in borderless fullscreen")))
@@ -211,7 +224,7 @@ class ControlPanel(QWidget):
         self.away_switch = ToggleRow("Hide overlays outside the game", "Also pauses screen reading while another program is in front. The timer keeps counting.")
         self.away_switch.changed.connect(lambda on: self.feature.set_option("hide_when_away", on))
         col.addWidget(self.away_switch)
-        self.lobby_switch = ToggleRow("Start fresh in the Expeditions menu", "Resets the map and the timer when you open the menu where the Nightlord is chosen.")
+        self.lobby_switch = ToggleRow("Start fresh in the menus", "Resets the map and the timer in the Expeditions menu and on the character screen (needs Character detection).")
         self.lobby_switch.changed.connect(lambda on: self.feature.set_option("lobby_reset", on))
         col.addWidget(self.lobby_switch)
 
@@ -349,7 +362,8 @@ class ControlPanel(QWidget):
         for key, text, hint, target in (
             ("auto_identify", "Automatic recognition", "Reads the map, Nightlord, spawn point and buildings, and turns the overlay on (hotkey: stop / resume)", section),
             ("show_labels", "Labels", "Names next to the dots", section),
-            ("debug_view", "Show detection areas", "Draws what is read and where the map was found (for troubleshooting)", more),
+            ("hide_cleared", "Hide cleared places", "Takes a place off once the game's map shows its grace circle (a Rise turns blue)", section),
+            ("debug_view", "Show detection areas", "Draws what is read: map, timer and menus (for troubleshooting)", self.more),
         ):
             row_widget = ToggleRow(text, hint)
             row_widget.changed.connect(lambda on, k=key: f.set_option(k, on))
@@ -437,13 +451,12 @@ class ControlPanel(QWidget):
         self.timer_status = QLabel("")
         section.add_summary(self.timer_status)
         row = QHBoxLayout()
-        for text, call in (("Start", lambda: t.start(how="manual")), ("-1 s", lambda: t.adjust(-1)), ("+1 s", lambda: t.adjust(1)), ("Reset", t.stop)):
+        for text, call in (("Start", lambda: t.start(how="manual")), ("-1 s", 1), ("+1 s", -1), ("Reset", t.stop)):  # +1 s: more time left
             b = QPushButton(text)
-            if "s" in text and text[0] in "+-":
-                b.setAutoRepeat(True)  # hold it to keep adjusting
-                b.setAutoRepeatDelay(350)
-                b.setAutoRepeatInterval(60)
-            b.clicked.connect(call)
+            if isinstance(call, int):  # held: the countdown stands still while the number moves
+                b.pressed.connect(lambda step=call, button=b: t.hold_adjust("", step, button.isDown))
+            else:
+                b.clicked.connect(call)
             row.addWidget(b)
         holder = QWidget()
         holder.setLayout(row)
@@ -451,7 +464,6 @@ class ControlPanel(QWidget):
         section.add(muted(QLabel("Press 'Start' when a day begins if automatic detection does not. +/-1 s corrects an offset; every game message that is read corrects it again.")))
         self.timer_toggles = {}
         for key, text, hint in (
-            ("show", "Show timer", "Always on top of the game"),
             ("auto", "Read the game messages", "Starts and corrects the timer from the on-screen messages"),
             ("show_event_window", "Map event window", "A reminder of when a map event may start (not guaranteed)"),
             ("reset_map_after_day_2", "Clear the map after Day 2", "Resets the pattern and hides the overlay when the final ring closes"),
@@ -459,7 +471,7 @@ class ControlPanel(QWidget):
             toggle = ToggleRow(text, hint)
             toggle.set_value(bool(s[key]))
             toggle.changed.connect(lambda on, k=key: t.set_option(k, on))
-            (section if key == "show" else more).add(toggle)
+            more.add(toggle)
             self.timer_toggles[key] = toggle
         more.add(muted(QLabel("Warn before:")))
         chips = QGridLayout()
@@ -478,12 +490,12 @@ class ControlPanel(QWidget):
             on = QCheckBox(f"Warn {i + 1}")
             on.setChecked(level["on"])
             on.toggled.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("on", v), t.set_option("levels", t.settings["levels"])))
-            seconds = QSpinBox()
+            seconds = NoScrollSpinBox()
             seconds.setRange(1, 600)
             seconds.setSuffix(" s")
             seconds.setValue(level["seconds"])
             seconds.valueChanged.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("seconds", v), t.set_option("levels", t.settings["levels"])))
-            beeps = QComboBox()
+            beeps = NoScrollComboBox()
             beeps.addItems(["1 beep", "2 beeps", "3 beeps"])
             beeps.setCurrentIndex(max(0, min(2, level["beeps"] - 1)))
             beeps.currentIndexChanged.connect(lambda v, n=i: (t.settings["levels"][n].__setitem__("beeps", v + 1), t.set_option("levels", t.settings["levels"])))
@@ -618,6 +630,11 @@ class ControlPanel(QWidget):
                 box.blockSignals(True)
                 box.setChecked(value)
                 box.blockSignals(False)
+        if self.timer_box.isChecked() != bool(self.feature.timer.settings["show"]):
+            self.timer_box.blockSignals(True)
+            self.timer_box.setChecked(bool(self.feature.timer.settings["show"]))
+            self.timer_box.blockSignals(False)
+        self.refresh_timer()  # (the hotkey in the status line may have changed)
         self.away_switch.set_value(bool(self.feature.settings.get("hide_when_away", True)))
         self.lobby_switch.set_value(bool(self.feature.settings.get("lobby_reset", True)))
         self.character_detection.set_value(state["character_detection"])

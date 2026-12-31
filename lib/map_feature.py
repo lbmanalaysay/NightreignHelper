@@ -14,6 +14,8 @@ import numpy as np
 
 from lib import diag
 from lib.focus import GameFocus
+from lib.constants import CHARACTER_DETECTION, DETECTION_BOXES
+from lib.cleared import ClearedTracker, key as cleared_key
 from lib.lobby import LobbyDetector
 from lib.auto_detect import ICON_FAST_MARGIN, ICON_MARGIN, ICON_MIN_SCORE, PORTRAIT_REGION, IconScorer, NightlordMatcher, pick_seed, pick_spawn, scaled_region, spawn_evidence
 from lib.poi_icons import PoiIcons
@@ -49,8 +51,8 @@ ACTIONS = {
     "toggle_click_mode": "Click mode (hide labels)",
     "hide_label_at_cursor": "Hide label under the mouse",
     "timer_start": "Timer: the day starts now",
-    "timer_plus": "Timer: +1 second",
-    "timer_minus": "Timer: -1 second",
+    "timer_plus": "Timer: more time left (+1 s)",
+    "timer_minus": "Timer: less time left (-1 s)",
     "timer_reset": "Timer: reset",
     "toggle_timer": "Timer: show / hide",
     "toggle_timer_edit": "Timer: move / resize",
@@ -134,6 +136,9 @@ class MapFeature:
         self._away = False
         self.lobby = LobbyDetector(path.dirname(path.abspath(maps_path)), screen_size)
         self._lobby_seen = False  # set by the watching thread, handled on the Tk thread
+        self._character_hits, self._character_last = 0, 0.0
+        self.cleared = ClearedTracker(path.dirname(path.abspath(maps_path)), screen_size)
+        self._cleared_at, self._cleared_changed = 0.0, False
         self.on_away: Callable[[bool], None] = lambda _away: None  # the main program hides the armament overlay with it
 
     @property
@@ -221,6 +226,7 @@ class MapFeature:
 
     def reset_session(self) -> None:
         """A run is over: forget the pattern and hide the overlay (called by the timer after the final ring of Day 2)."""
+        self.cleared.reset()
         self.unpin()
         self.reset_criteria()
         self.settings["overlay_enabled"] = False
@@ -386,6 +392,7 @@ class MapFeature:
 
     def show_all_labels(self) -> None:
         self.hidden_labels.pop(self.current_seed_id(), None)
+        self.cleared.reset()
         self._apply()
 
     def set_click_mode(self, on: bool) -> None:
@@ -559,9 +566,25 @@ class MapFeature:
             return
         overlay = self.ensure_overlay()
         overlay.set_options(self.options())
-        overlay.set_pois(pois)
+        overlay.set_pois(self.remaining(pois))
         overlay.set_hidden(self.hidden_labels.get(self.current_seed_id(), set()))
         self.tick()
+
+    def remaining(self, pois: list[dict]) -> list[dict]:
+        """The points still to do: those the game shows as cleared are left out (when the player wants that)."""
+        if not self.settings.get("hide_cleared", True):
+            return pois
+        return [p for p in pois if cleared_key(p) not in self.cleared.keys]
+
+    def character_screen_seen(self) -> None:
+        """A character name was read on the selection screen (detection thread): start fresh, once per visit."""
+        now = perf_counter()
+        if now - self._character_last > 5:
+            self._character_hits = 0
+        self._character_last = now
+        self._character_hits += 1
+        if self._character_hits == 2 and self.settings.get("lobby_reset", True) and not self.away:
+            self._lobby_seen = True
 
     def debug_info(self, placement, fresh: bool) -> dict:
         width, height = self.screen_size
@@ -571,6 +594,12 @@ class MapFeature:
         px0, py0, px1, py1 = PORTRAIT_REGION
         rects = [("map panel (read for the map)", (x0, y0, x1, y1), "#4fd1c5"),
                  ("Nightlord portrait", (ox + px0 * k, py0 * k, ox + px1 * k, py1 * k), "#ffd166")]
+        names = {"message": "timer: ring message", "banner": "timer: DAY banner"}
+        rects += [(names[kind], box, "#ff6bd6") for box, kind in self.timer._regions()]
+        if self.lobby.template is not None:
+            rects.append(("Expeditions menu (reset)", self.lobby.bbox, "#7cff6b"))
+        top, bottom, left, right = DETECTION_BOXES[CHARACTER_DETECTION]
+        rects.append(("character name (reset)", (int(left * width), int(top * height), int(right * width), int(bottom * height)), "#6ba8ff"))
         frame = None
         if placement is not None and fresh:
             size = 1536 * placement.scale
@@ -591,6 +620,9 @@ class MapFeature:
             if not self._timer_failed:
                 self._timer_failed = True
                 self.log(f"timer error: {error!r}")
+        if self._cleared_changed:
+            self._cleared_changed = False
+            self._apply()
         if self._auto_pending is not None:
             self._apply_auto()
         if self.auto_state != self._shown_state:
@@ -665,6 +697,11 @@ class MapFeature:
                     elif perf_counter() - self._result[1] > LOST_AFTER[self.tracker.preset]:
                         self._result = (None, 0.0)
                 self._auto_step(placement, bgr, (x0, y0))
+                if placement is not None and self.settings.get("hide_cleared", True) and perf_counter() - self._cleared_at >= 0.4:
+                    self._cleared_at = perf_counter()
+                    if self.cleared.update(bgr, (x0, y0), placement, self.display_pois()):
+                        diag.log("map", f"cleared places: {len(self.cleared.keys)}")
+                        self._cleared_changed = True
                 found = placement is not None
             except Exception as e:  # never let tracking kill the program
                 self.last_error = f"Tracking problem: {type(e).__name__}"

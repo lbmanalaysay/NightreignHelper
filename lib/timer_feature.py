@@ -82,6 +82,32 @@ def match_text(text: str) -> str | None:
     return None
 
 
+def read_area(gray, kind: str, screen_height: int, ocr) -> tuple[str, str | None]:
+    """(text, what it says) for one part of the screen: kind 'message' (top right) or 'banner' (DAY I / DAY II)."""
+    import cv2
+
+    scale = 1620 / screen_height  # the same text size for tesseract on every screen
+    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    text = ""
+    for level in (225,) if kind == "banner" else (140, 190):  # 190: the message over a bright sky
+        _t, binary = cv2.threshold(gray, level, 255, cv2.THRESH_BINARY_INV)  # light text -> black text on white
+        if not 0.002 < 1 - cv2.countNonZero(binary) / binary.size < 0.25:  # no light text, or a bright screen
+            continue
+        text = ocr(binary, 7 if kind == "banner" else 11)
+        if kind == "message":
+            found = match_text(text)
+            if found:
+                return text, found
+            continue
+        letters = "".join(ch for ch in text.lower() if ch.isalpha())
+        if letters.startswith("day") and len(letters) <= 7:
+            # "I" and "II" are easy to misread, so the day is told by the number of letters: D A Y I = 4, D A Y I I = 5
+            _n, _labels, stats, _c = cv2.connectedComponentsWithStats(255 - binary)
+            tall = sum(1 for row in stats[1:] if row[cv2.CC_STAT_HEIGHT] > binary.shape[0] * 0.3)
+            return text, {4: "day1", 5: "day2"}.get(tall)
+    return text, None
+
+
 # ---- sounds ------------------------------------------------------------------------------------------------------------------------
 def make_beep(file_path: str, volume: int, frequency: float = 880.0, seconds: float = 0.16) -> None:
     rate = 22050
@@ -148,6 +174,7 @@ class TimerFeature:
         self.state = "waiting"  # waiting, running, boss (the day is over, waiting for the next), done (after Day 2)
         self.day = 1  # the day that is running, or the next one when waiting
         self.t0 = 0.0
+        self._frozen: float | None = None  # while an adjust key is held the countdown stands still
         self.fired: set = set()
         self.color = NORMAL_COLOR
         self.sound = Sound(feature.data_path)
@@ -163,7 +190,7 @@ class TimerFeature:
 
     # -- state ---------------------------------------------------------------------------------------------------------------------
     def elapsed(self) -> float:
-        return monotonic() - self.t0 if self.state == "running" else 0.0
+        return (self._frozen or monotonic()) - self.t0 if self.state == "running" else 0.0
 
     def start(self, day: int | None = None, at: float = 0.0, how: str = "manual") -> None:
         """Day `day` (default: the next one) started `at` seconds ago."""
@@ -171,18 +198,19 @@ class TimerFeature:
             day = self.day if self.state in ("waiting", "running") else (2 if self.day == 1 else 1)
         self.day, self.state, self.t0 = day, "running", monotonic() - at
         diag.log("timer", f"start day {day} at {at:.0f}s ({how})")
-        self.fired = set()
+        self.fired, self._frozen = set(), None
         self.detected = how
         self._changed()
 
     def stop(self) -> None:
-        self.state, self.day, self.fired = "waiting", 1, set()
+        self.state, self.day, self.fired, self._frozen = "waiting", 1, set(), None
         self.detected = ""
         self._changed()
 
     def adjust(self, seconds: float) -> None:
         if self.state == "running":
             self.t0 -= seconds  # +1 s: the day is one second further along
+            self.t0 = min(self.t0, self._frozen or monotonic())  # never before the start of the day
             self.update_overlay()  # (not saved: this is called many times a second while a key is held)
 
     def sync(self, mark: str) -> None:
@@ -208,12 +236,22 @@ class TimerFeature:
 
     def status_text(self) -> str:
         if self.state == "waiting":
-            return f"Waiting for Day {self.day}" + (" (or press Start)" if self.day == 1 else "")
+            return f"Waiting for Day {self.day}" + (f" (or press {self.start_key()})" if self.day == 1 else "")
         if self.state == "boss":
             return f"Night {self.day} boss: waiting for Day {self.day + 1}" if self.day < 2 else "Run finished: waiting for the next Day 1"
         if self.state == "done":
             return "Run finished: waiting for the next Day 1"
         return f"Day {self.day} · {self.detected or 'running'}"
+
+    def start_key(self) -> str:
+        """What the player presses to start by hand: their key or controller buttons, else the Start button of the panel."""
+        for table in ("hotkeys", "pad_hotkeys"):
+            text = self.feature.settings.get(table, {}).get("timer_start", "")
+            if text:
+                from lib.controller import describe_hotkey
+
+                return describe_hotkey(text)
+        return "Start"
 
     def view(self) -> dict:
         """Everything the overlay draws (also used by the tests)."""
@@ -266,7 +304,7 @@ class TimerFeature:
                 if token not in self.fired:
                     self.fired.add(token)
                     diag.log("timer", f"warning {i + 1} for {key} ({remaining:.0f}s left)")
-                    if remaining >= level["seconds"] - 3:  # a warning that was passed while the timer was not running is not played late
+                    if self.settings["show"] and remaining >= level["seconds"] - 3:  # a warning that was passed while the timer was not running is not played late
                         self.sound.play(self.root, level["beeps"], self.settings["volume"], self.settings["sound"])
             break  # only the next target matters
 
@@ -292,8 +330,17 @@ class TimerFeature:
         self._stop.set()
 
     def _regions(self):
+        """(box, kind) for each place the game writes: fractions of the 16:9 picture, centered on the screen."""
         width, height = self.feature.screen_size
-        return [(int(width * 0.2), int(height * 0.05), int(width * 0.8), int(height * 0.32)), (int(width * 0.2), int(height * 0.6), int(width * 0.8), int(height * 0.93))]
+        w = min(width, height * 16 // 9)
+        h = w * 9 // 16
+        x, y = (width - w) // 2, (height - h) // 2
+
+        def box(left, top, right, bottom):
+            return (x + int(w * left), y + int(h * top), x + int(w * right), y + int(h * bottom))
+
+        # the tide messages at the top right; the DAY banner in the middle, often over a bright sky
+        return [(box(0.68, 0.13, 1.0, 0.22), "message"), (box(0.38, 0.50, 0.62, 0.62), "banner")]
 
     def _read_every(self) -> float:
         """Seconds between two readings: often around the moments a message is due (and while waiting), less often in between."""
@@ -307,21 +354,17 @@ class TimerFeature:
 
         while not self._stop.wait(self._read_every()):
             grab = getattr(self.feature, "_grab", None)
-            if not self.settings["auto"] or grab is None or getattr(self.feature, "away", False):
+            if not self.settings["show"] or not self.settings["auto"] or grab is None or getattr(self.feature, "away", False):
                 continue
-            for box in self._regions():
+            for box, kind in self._regions():
                 try:
                     gray = cv2.cvtColor(grab(box), cv2.COLOR_BGR2GRAY)
-                    _t, binary = cv2.threshold(gray, 170, 255, cv2.THRESH_BINARY_INV)  # light text on dark -> black text on white
-                    if not 0.002 < 1 - cv2.countNonZero(binary) / binary.size < 0.25:  # no light text, or a bright screen
-                        continue
-                    text = pytesseract.image_to_string(binary, config="--psm 6", lang="eng", timeout=3)
+                    text, found = read_area(gray, kind, self.feature.screen_size[1], lambda image, psm: pytesseract.image_to_string(image, config=f"--psm {psm}", lang="eng", timeout=3))
                 except Exception as error_:
                     if not self._read_failed:
                         self._read_failed = True
                         diag.error("timer", f"reading the screen failed: {error_!r}")
                     continue
-                found = match_text(text)
                 flat = text.lower()
                 if any(word in flat for word in ("tide", "rain", "gather", "strong", "day", "night")) and flat.strip() != self._last_text:
                     self._last_text = flat.strip()
@@ -377,8 +420,14 @@ class TimerFeature:
         self.sound.play(self.root, 3, self.settings["volume"], self.settings["sound"])
 
     # -- hotkeys -----------------------------------------------------------------------------------------------------------------------
-    def hold_adjust(self, action: str, seconds: float) -> None:
-        """A key (or controller button) was pressed: adjust once, and keep adjusting, faster and faster, while it is held down."""
+    def hold_adjust(self, action: str, seconds: float, held=None) -> None:
+        """
+        A key, controller button or panel button was pressed: adjust once, and keep adjusting, faster and faster, while it is held.
+        The countdown stands still meanwhile; on release the time spent holding is taken off, so the clock stays true.
+        """
+        held = held or (lambda: self.is_held(action))
+        if self.state == "running" and self._frozen is None:
+            self._frozen = monotonic()
         self.adjust(seconds)
         self._hold_token = token = object()
         started = monotonic()
@@ -386,11 +435,13 @@ class TimerFeature:
         def step():
             if self._hold_token is not token:
                 return
-            if not self.is_held(action):
+            if not held():
+                self._frozen = None
+                self.update_overlay()
                 self.feature.save()
                 return
-            held = monotonic() - started
-            for _ in range(1 if held < 1.5 else 2 if held < 3 else 4):
+            duration = monotonic() - started
+            for _ in range(1 if duration < 1.5 else 2 if duration < 3 else 4):
                 self.adjust(seconds)
             self.root.after(60, step)
 
@@ -417,8 +468,8 @@ class TimerFeature:
     def actions(self) -> dict:
         return {
             "timer_start": lambda: self.start(how="manual"),
-            "timer_plus": lambda: self.hold_adjust("timer_plus", 1),
-            "timer_minus": lambda: self.hold_adjust("timer_minus", -1),
+            "timer_plus": lambda: self.hold_adjust("timer_plus", -1),
+            "timer_minus": lambda: self.hold_adjust("timer_minus", 1),
             "toggle_timer_edit": lambda: self.set_edit(not self.edit_mode),
             "timer_reset": self.stop,
             "toggle_timer": lambda: self.set_option("show", not self.settings["show"]),

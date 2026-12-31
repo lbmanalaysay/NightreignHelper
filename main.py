@@ -1118,6 +1118,8 @@ def detect_character(detection_id: str) -> None:
         )
     if match_result == NO_MATCH:
         return
+    if map_feature is not None:
+        map_feature.character_screen_seen()  # the character selection screen is open
     with current_character_id_lock:
         if match["id"] != current_character_id:
             DEBUG_WINDOW.found_match(detection_id, text_origin, text, match_result, match["name"])

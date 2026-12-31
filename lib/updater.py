@@ -17,7 +17,7 @@ from lib import diag
 try:
     from lib.build_info import REPO  # written by the GitHub build, so the exe asks the repository it was built from
 except ImportError:
-    REPO = "nextfinish/NightreignArmamentHelper"
+    REPO = "lbmanalaysay/NightreignHelper"
 
 ASSET = "NightreignHelper.exe"
 VERSIONED = re.compile(r"NightreignHelper-v[\d.]+\.exe", re.IGNORECASE)  # the name releases are published under
