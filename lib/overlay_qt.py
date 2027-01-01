@@ -8,7 +8,7 @@ Locked mode: clicks go through to the game. Edit mode: drag to move, mouse wheel
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from lib.labels import CATEGORY_COLORS, poi_text
@@ -178,6 +178,8 @@ class MapOverlay(QWidget):
         self.on_label_click = None  # callback(key) in click mode
         self.label_rects: list[tuple[QRectF, str]] = []
         self.night_lines: list[tuple[str, str]] = []  # white text next to the Nightlord icon of the game's map screen
+        self.matchups: list[tuple[str, str, list[str]]] = []  # (title, color, icon files): Nightlord weak / resist / immune
+        self._icons: dict[str, QPixmap] = {}
         self.debug: dict | None = None  # {"rects": [(name, (x0, y0, x1, y1), "#rrggbb")], "frame": (x, y, w, h) | None, "text": str}
         self.resize(*screen_size)
         self.move(0, 0)
@@ -199,6 +201,11 @@ class MapOverlay(QWidget):
     def set_night_lines(self, lines: list[tuple[str, str]]) -> None:
         if lines != self.night_lines:
             self.night_lines = lines
+            self.update()
+
+    def set_matchups(self, rows: list[tuple[str, str, list[str]]]) -> None:
+        if rows != self.matchups:
+            self.matchups = rows
             self.update()
 
     def set_debug(self, debug: dict | None) -> None:
@@ -278,27 +285,53 @@ class MapOverlay(QWidget):
             self.nudge(zoom=1.01 if event.angleDelta().y() > 0 else 1 / 1.01)
 
     # ---- drawing -------------------------------------------------------------------------------------------------------------------
+    def _outlined(self, painter: QPainter, x: float, y: float, font: QFont, text: str, color: str, unit: float) -> None:
+        path = QPainterPath()
+        path.addText(x, y, font, text)
+        painter.setPen(QPen(QColor(0, 0, 0, 235), max(2.5, 3.0 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(path)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawPath(path)
+
     def _paint_night_lines(self, painter: QPainter) -> None:
-        """'Night 1: boss' and 'Night 2: boss' in white, to the right of the Nightlord icon (bottom left of the game's map panel)."""
+        """
+        At the bottom of the game's map panel: beside the Nightlord icon what the Nightlord is weak to, resists and ignores (icons);
+        against the right margin the recognition status, Nightlord, map and the two Night bosses.
+        """
         width, height = self.screen_size
         unit = height / BASE_UNIT_HEIGHT
         font = QFont(self.options.font_family or "Segoe UI", 1)
         font.setPixelSize(max(10, round(self.options.font_size * 1.5 * unit)))
         font.setBold(self.options.font_bold)
-        painter.setFont(font)
         metrics = QFontMetricsF(font)
-        x = 1090 * unit + (width - 1920 * unit) / 2 + 160 * unit  # the panel starts at x=1090 (1080p); the icon is about 150 px wide
-        y = (165 + 640) * unit
+        origin = (width - 1920 * unit) / 2  # the game is 16:9 in the middle of a wider screen
+        left = origin + 1255 * unit  # right of the Nightlord icon (the panel is at 1090..1835 on 1080p)
+        right = origin + 1822 * unit
+        top = 805 * unit
         painter.setOpacity(1.0)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        size, row = 26 * unit, 30 * unit
+        label_width = max((metrics.horizontalAdvance(title) for title, _, _ in self.matchups), default=0) + 8 * unit
+        used = left
+        for i, (title, color, icons) in enumerate(self.matchups):
+            y = top + i * row
+            self._outlined(painter, left, y + size / 2 + metrics.capHeight() / 2, font, title, color, unit)
+            for n, name in enumerate(icons):
+                picture = self._icons.setdefault(name, QPixmap(name))
+                x = left + label_width + n * (size + 2 * unit)
+                painter.drawPixmap(QRectF(x, y, size, size), picture, QRectF(picture.rect()))
+                used = max(used, x + size)
+
         for i, (line, color) in enumerate(self.night_lines):
-            path = QPainterPath()
-            path.addText(x, y + i * metrics.height() * 1.15 + metrics.ascent(), font, line)
-            painter.setPen(QPen(QColor(0, 0, 0, 235), max(2.5, 3.0 * unit), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(color))
-            painter.drawPath(path)
+            fitted, line_width = QFont(font), metrics.horizontalAdvance(line)
+            room = right - used - 12 * unit
+            if line_width > room:  # a long boss name gets smaller rather than running into the icons
+                fitted.setPixelSize(max(9, int(font.pixelSize() * room / line_width)))
+                line_width = QFontMetricsF(fitted).horizontalAdvance(line)
+            self._outlined(painter, right - line_width, top + i * metrics.height() * 1.15 + metrics.ascent(), fitted, line, color, unit)
 
     def _paint_debug(self, painter: QPainter) -> None:
         """Debug view: the places that are read, where the tracker thinks the map is, and what the detection says."""

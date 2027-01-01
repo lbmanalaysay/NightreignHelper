@@ -3,6 +3,7 @@ The map feature: patterns, settings, overlay window, tracking of the game's map,
 The control panel and the pattern window only call this class, so all the rules live here (and can be tested without a window).
 """
 
+import json
 from os import listdir, makedirs, path, remove
 from time import strftime
 from threading import Lock, Thread, Event
@@ -69,6 +70,15 @@ ACTION_GROUPS = [
     ("Map overlay", ["toggle_overlay", "next_pattern", "previous_pattern", "toggle_labels", "cycle_label_level", "toggle_edit", "retry_detect", "toggle_recognition", "toggle_click_mode", "hide_label_at_cursor"]),
     ("Ring timer", ["timer_start", "timer_plus", "timer_minus", "timer_reset", "toggle_timer", "toggle_timer_edit"]),
 ]
+
+
+def load_matchups(file_path: str) -> dict:
+    """{nightlord: {"weak": [...], "resist": [...], "immune": [...]}}; empty when the file cannot be read."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return {}
 
 
 class MapFeature:
@@ -142,6 +152,7 @@ class MapFeature:
         self._lobby_seen = False  # set by the watching thread, handled on the Tk thread
         self._character_hits, self._character_last = 0, 0.0
         self.cleared = ClearedTracker(path.dirname(path.abspath(maps_path)), screen_size)
+        self.matchups = load_matchups(path.join(path.dirname(path.abspath(maps_path)), "matchups.json"))
         self._cleared_at, self._cleared_changed = 0.0, False
         self.on_away: Callable[[bool], None] = lambda _away: None  # the main program hides the armament overlay with it
 
@@ -549,6 +560,13 @@ class MapFeature:
         lines += [(line, "#ffffff") for line in self.night_lines()]
         return lines
 
+    def matchup_rows(self) -> list[tuple[str, str, list[str]]]:
+        """[(title, color, icon files)] of what the recognized Nightlord is weak to, resists and ignores."""
+        entry = self.matchups.get(self.criteria.get("nightlord") or "", {})
+        folder = path.join(path.dirname(self.maps_path), "icons", "damage")
+        kinds = (("weak", "Weak", "#5be37d"), ("resist", "Resist", "#ffb74d"), ("immune", "Immune", "#ff6e6e"))
+        return [(title, color, [path.join(folder, f"{name}.png") for name in entry[kind]]) for kind, title, color in kinds if entry.get(kind)]
+
     def report_problem(self) -> str:
         """The player says something on screen is wrong: logs the state, saves the picture the recognition saw, and zips a report."""
         status = self.recognition_status()[0]
@@ -559,7 +577,7 @@ class MapFeature:
         """Saves the picture the recognition saw and zips it with the logs and settings. Returns the zip's path."""
         self.save_snapshot(reason.replace(" ", "-"))
         self.save()
-        return diag.report([self.settings_path], note=reason)
+        return diag.report([self.settings_path, path.join(self.data_path, "dot_positions.csv")], note=reason)
 
     def retry_detect(self) -> None:
         """Starts the recognition again from scratch (also bound to a hotkey): forgets the pattern found so far."""
@@ -671,6 +689,7 @@ class MapFeature:
             visible = True
         self.overlay.set_placement(use_placement)
         self.overlay.set_night_lines(self.info_lines() if visible and s["show_labels"] else [])
+        self.overlay.set_matchups(self.matchup_rows() if visible and s["show_labels"] else [])
         self.overlay.set_debug(self.debug_info(placement, fresh) if s.get("debug_view") else None)
         if s.get("debug_view"):
             visible = True
@@ -724,6 +743,7 @@ class MapFeature:
                     if self.cleared.update(bgr, (x0, y0), placement, self.display_pois()):
                         diag.log("map", f"cleared places: {len(self.cleared.keys)}")
                         self._cleared_changed = True
+                    self._save_positions()
                 found = placement is not None
             except Exception as e:  # never let tracking kill the program
                 self.last_error = f"Tracking problem: {type(e).__name__}"
@@ -734,6 +754,18 @@ class MapFeature:
             self._stop.wait(max(0.01, period - (perf_counter() - started)))
 
     # ---- automatic recognition -----------------------------------------------------------------------------------------------------
+    def _save_positions(self) -> None:
+        """Adds the dots found away from their icon to dot_positions.csv (sent along with a problem report)."""
+        if not self.cleared.positions:
+            return
+        lines, self.cleared.positions = self.cleared.positions, []
+        file_path = path.join(self.data_path, "dot_positions.csv")
+        header = "" if path.exists(file_path) else "map,label,x,y,icon_x,icon_y,pixels_off,likeness\n"
+        with open(file_path, "a", encoding="utf-8") as file:
+            file.write(header + "".join(line + "\n" for line in lines))
+        for line in lines:
+            diag.log("map", f"dot off its icon: {line}")
+
     def log(self, text: str) -> None:
         """Keeps a small log of what the recognition saw, for troubleshooting (map_detect.log in the program's data folder)."""
         try:

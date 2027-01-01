@@ -1,0 +1,12 @@
+{
+  "Gladius": {"weak": ["holy", "pierce", "sleep"], "resist": ["fire"], "immune": ["madness"]},
+  "Adel": {"weak": ["poison", "rot", "frost", "sleep"], "resist": ["fire", "lightning"], "immune": ["madness"]},
+  "Gnoster": {"weak": ["fire", "strike", "rot", "bleed", "frost"], "resist": ["magic"], "immune": ["madness"]},
+  "Maris": {"weak": ["lightning", "slash"], "resist": ["fire", "magic", "strike"], "immune": ["madness", "bleed", "poison"]},
+  "Libra": {"weak": ["madness", "holy", "fire", "poison", "rot"], "resist": ["magic"], "immune": ["sleep"]},
+  "Fulghor": {"weak": ["lightning"], "resist": ["holy"], "immune": ["madness"]},
+  "Caligo": {"weak": ["fire", "strike"], "resist": ["holy", "magic", "lightning"], "immune": ["madness"]},
+  "Heolstor": {"weak": ["holy", "lightning", "pierce", "fire"], "resist": [], "immune": ["madness", "poison", "bleed", "frost"]},
+  "Harmonia": {"weak": ["sleep", "strike"], "resist": ["holy", "lightning", "fire"], "immune": ["madness"]},
+  "Straghess": {"weak": ["holy", "fire"], "resist": ["lightning"], "immune": ["madness"]}
+}

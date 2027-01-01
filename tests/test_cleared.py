@@ -5,7 +5,7 @@ import numpy as np
 
 from lib.cleared import ClearedTracker, key
 
-PLACE = SimpleNamespace(scale=0.48, x=0.0, y=0.0)  # the normal zoom on a 1080p screen
+PLACE = SimpleNamespace(variant="default", scale=0.48, x=0.0, y=0.0)  # the normal zoom on a 1080p screen
 RUINS = {"x": 100 / 0.48, "y": 100 / 0.48, "category": "major_base", "label": "X: Ruins"}
 CHURCH = {"x": 200 / 0.48, "y": 100 / 0.48, "category": "minor_base", "label": "X: Church - Fire"}
 
@@ -37,6 +37,9 @@ def test_field_boss_is_found_beside_its_point_and_a_grace_is_not_a_dragon():
     panel = picture(False)
     panel[126:149, 126:149] = dragon  # drawn up and to the left of the point, as the game often does
     assert tracker.look(panel, (0, 0), PLACE, [boss]) == {key(boss): True}
+    assert len(tracker.positions) == 1 and tracker.positions[0].startswith("default,X: Dragon,")  # the dot is off its icon
+    tracker.look(panel, (0, 0), PLACE, [boss])
+    assert len(tracker.positions) == 1  # written down once
     land = cv2.resize(cv2.imread("resources/maps/default.webp"), None, fx=0.48, fy=0.48, interpolation=cv2.INTER_AREA)
     grace = land[200:500, 200:500].copy()
     grace[136:165, 136:165] = cv2.imread("tests/data/grace.png")  # a site of grace as the game draws it
@@ -62,3 +65,10 @@ def test_township_and_hidden_places_are_left_alone():
     labels = ("X: Township", "X: Church - Normal", "X: Small Camp - Beastmen")
     places = [{**CHURCH, "label": label} for label in labels]
     assert ClearedTracker("resources", (1920, 1080)).look(picture(True), (0, 0), PLACE, places) == {}
+
+
+def test_rotted_woods_boss_is_cleared_like_a_field_boss():
+    boss = {"x": 150 / 0.48, "y": 150 / 0.48, "category": "rotted_woods", "label": "Center: Putrid Ancestral Followers"}
+    panel = picture(False)
+    panel[126:149, 126:149] = cv2.imread("resources/cleared/dragon_red_64.png")
+    assert ClearedTracker("resources", (1920, 1080)).look(panel, (0, 0), PLACE, [boss]) == {key(boss): True}

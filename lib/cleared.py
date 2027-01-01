@@ -6,6 +6,7 @@ Only the known points of the pattern are looked at, and only near the map's norm
 """
 
 from glob import glob
+from math import hypot
 from os import path
 
 import cv2
@@ -13,12 +14,14 @@ import numpy as np
 
 from lib.labels import hidden_label
 
-CATEGORIES = ("major_base", "minor_base", "field_boss", "evergaol")  # not the castle: it is cleared part by part
+CATEGORIES = ("major_base", "minor_base", "field_boss", "evergaol", "rotted_woods")  # not the castle: it is cleared part by part
 GOLD_MIN, GOLD_RING_MAX = 0.18, 0.09  # share of gold pixels at the icon's middle, and in a ring around it (a golden building is no circle)
 RISE_MIN, RISE_BLUE = 0.55, 0.18  # how like the tower it has to be, and how much of it light blue (a tower not cleared has none)
-DRAGON_MIN = 0.45  # how like a field boss icon it has to be
+DRAGON_MIN = 0.42  # how like a field boss icon it has to be
 DRAGON_GOLD_MIN = 0.12  # the dragon already says where to look, so a fainter circle is enough
 DRAGON_REACH = 20  # pixels around the point of a field boss (at 1080p, normal zoom)
+DRAGONS = ("field_boss", "rotted_woods")  # the places drawn as a dragon
+OFF_MIN = 5  # a dot this many pixels (at 1080p) from its dragon icon is written down, to correct the map data later
 NORMAL_SCALE = 0.48  # size of the map on a 1080p screen when it is not zoomed
 ZOOM_LIMIT = 0.15
 TO_HIDE, TO_SHOW = 2, 3  # readings in a row before a place is taken off, or put back
@@ -55,6 +58,8 @@ class ClearedTracker:
         # gray and red dragon, each at a few sizes
         dragons = (cv2.imread(name) for name in sorted(glob(path.join(resources_path, "cleared", "dragon_*.png"))))
         self.dragons = [picture for picture in dragons if picture is not None]
+        self.positions: list[str] = []  # new "variant,label,x,y,icon x,icon y,pixels off,likeness" lines, taken by the map feature
+        self._noted: set = set()
         self.reset()
 
     def reset(self) -> None:
@@ -83,13 +88,28 @@ class ClearedTracker:
                 if self.rise is None:
                     continue
                 found[key(poi)] = self._rise_cleared(panel[y - 30 : y + 31, x - 20 : x + 21])
-            elif poi.get("category") == "field_boss":
+            elif poi.get("category") in DRAGONS:
+                self._best = (0.0, x, y)
                 found[key(poi)] = self._dragon_cleared(panel, middle, around, x, y)
+                self._note_position(poi, placement, origin, x, y)
             else:
                 window = middle[y - 6 : y + 7, x - 6 : x + 7]
                 at = np.unravel_index(window.argmax(), window.shape)
                 found[key(poi)] = bool(window[at] >= GOLD_MIN and around[y - 6 + at[0], x - 6 + at[1]] <= GOLD_RING_MAX)
         return found
+
+    def _note_position(self, poi: dict, placement, origin: tuple[int, int], x: int, y: int) -> None:
+        """Writes down, once, where the dragon icon really is when the dot is not on it."""
+        score, cx, cy = self._best
+        off = hypot(cx - x, cy - y)
+        name = (placement.variant, key(poi))
+        if score < DRAGON_MIN or off < OFF_MIN or name in self._noted:
+            return
+        self._noted.add(name)
+        found_x = (origin[0] + cx * self.unit - placement.x) / placement.scale
+        found_y = (origin[1] + cy * self.unit - placement.y) / placement.scale
+        label = poi.get("label", "").replace(",", ";")
+        self.positions.append(f"{placement.variant},{label},{poi['x']},{poi['y']},{found_x:.1f},{found_y:.1f},{off:.0f},{score:.2f}")
 
     def _rise_cleared(self, area: np.ndarray) -> bool:
         """The tower of a Sorcerer's Rise near the point, and it is light blue."""
@@ -110,9 +130,11 @@ class ClearedTracker:
             match = np.nan_to_num(cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED))
             for _ in range(3):  # there can be more than one dragon around the point
                 _, value, _, (mx, my) = cv2.minMaxLoc(match)
+                cx, cy = left + mx + half, top + my + half
+                if value > self._best[0]:
+                    self._best = (value, cx, cy)
                 if value < DRAGON_MIN:
                     break
-                cx, cy = left + mx + half, top + my + half
                 window = middle[cy - 3 : cy + 4, cx - 3 : cx + 4]
                 if window.size:
                     at = np.unravel_index(window.argmax(), window.shape)
