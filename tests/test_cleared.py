@@ -46,3 +46,19 @@ def test_field_boss_is_found_beside_its_point_and_a_grace_is_not_a_dragon():
 def test_zoomed_map_is_not_judged():
     zoomed = SimpleNamespace(scale=1.2, x=0.0, y=0.0)
     assert ClearedTracker("resources", (1920, 1080)).look(picture(True), (0, 0), zoomed, [RUINS]) == {}
+
+
+def test_blue_rise_is_cleared_and_dark_rise_is_not():
+    rise = {"x": 40 / 0.48, "y": 45 / 0.48, "category": "minor_base", "label": "X: Sorcerer's Rise"}
+    tracker = ClearedTracker("resources", (1920, 1080))
+    for name, expected in (("rise_cleared", True), ("rise_dark", False)):
+        tower = cv2.imread(f"tests/data/{name}.png")  # cut from a screenshot, the point of the pattern in the middle
+        panel = np.full((300, 300, 3), (90, 110, 110), np.uint8)
+        panel[: tower.shape[0], : tower.shape[1]] = tower
+        assert tracker.look(panel, (0, 0), PLACE, [rise]) == {key(rise): expected}
+
+
+def test_township_and_hidden_places_are_left_alone():
+    labels = ("X: Township", "X: Church - Normal", "X: Small Camp - Beastmen")
+    places = [{**CHURCH, "label": label} for label in labels]
+    assert ClearedTracker("resources", (1920, 1080)).look(picture(True), (0, 0), PLACE, places) == {}

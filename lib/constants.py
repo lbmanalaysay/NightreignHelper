@@ -1,6 +1,6 @@
 PROGRAM_NAME = "Nightreign Helper"
 DATA_FOLDER_NAME = "Nightreign Armament Helper"  # the folder in %LOCALAPPDATA% keeps its old name, so that the settings and languages of earlier versions are found
-APP_VERSION = "3.4.1"  # what is shown: 1.x armament helper, 2.x with the map overlay, 3.x with the timer. VERSION below is for the saved data
+APP_VERSION = "3.5.0"  # what is shown: 1.x armament helper, 2.x with the map overlay, 3.x with the timer. VERSION below is for the saved data
 VERSION = "2.4.1"
 
 TEXT_ORIGINS: list[int] = [
@@ -138,7 +138,7 @@ OCR_THRESHOLDS = {
 # A white top-hat removes large bright areas (e.g. scenery behind the semi-transparent item panels of looted items) and keeps the thin text strokes.
 OCR_FALLBACK_TOPHAT_VARIANTS = [(7, 40), (7, 60), (15, 60)]
 
-TESSERACT_CONFIG = f"--oem 3 --psm 7 -c language_model_penalty_non_freq_dict_word=1 -c language_model_penalty_non_dict_word=1 -c tessedit_do_invert=0"
+TESSERACT_VARIABLES = (("language_model_penalty_non_freq_dict_word", "1"), ("language_model_penalty_non_dict_word", "1"), ("tessedit_do_invert", "0"))
 TESSERACT_TIMEOUT = 2  # seconds
 
 NO_CHARACTER = "_____"

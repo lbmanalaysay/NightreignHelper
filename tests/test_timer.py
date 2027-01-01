@@ -13,7 +13,7 @@ class Fake:
     def save(self):
         self.saves += 1
 
-    def reset_session(self):
+    def end_run(self):
         self.resets += 1
 
 
@@ -169,3 +169,22 @@ def test_overlay_is_hidden_in_the_lobby_and_before_the_game_is_seen():
     assert TimerFeature.overlay_hidden(timer)
     timer.edit_mode = True
     assert not TimerFeature.overlay_hidden(timer)
+
+
+def test_after_day_2_everything_stops_until_a_new_day_1(monkeypatch):
+    from lib.timer_feature import TimerFeature
+
+    feature = SimpleNamespace(root=None, settings={}, data_path="", save=lambda: None, screen_size=(1920, 1080), away=False)
+    feature.end_run = lambda: setattr(feature, "run_over", True)
+    timer = TimerFeature(feature)
+    timer.update_overlay = lambda: None
+    timer.start(1)
+    timer._day_over()
+    timer._seen("day1")  # the DAY II banner with its strokes read as one
+    assert (timer.day, timer.state) == (2, "running")
+    timer._day_over()
+    assert feature.run_over and timer.state == "done"
+    timer._seen("day2")
+    assert feature.run_over
+    timer._seen("day1")
+    assert not feature.run_over and (timer.day, timer.state) == (1, "running")

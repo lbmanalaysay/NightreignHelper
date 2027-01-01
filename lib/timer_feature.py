@@ -21,6 +21,7 @@ from threading import Thread, Event
 from wave import open as wave_open
 
 from lib import diag
+from lib.ocr import read_text
 
 DAY_LENGTH = 840
 # (key, seconds into the day, name shown, short name)
@@ -194,7 +195,7 @@ class TimerFeature:
 
     def start(self, day: int | None = None, at: float = 0.0, how: str = "manual") -> None:
         """Day `day` (default: the next one) started `at` seconds ago."""
-        self.feature.in_lobby = False
+        self.feature.in_lobby = self.feature.run_over = False
         if day is None:
             day = self.day if self.state in ("waiting", "running") else (2 if self.day == 1 else 1)
         self.day, self.state, self.t0 = day, "running", monotonic() - at
@@ -206,6 +207,7 @@ class TimerFeature:
     def stop(self) -> None:
         self.state, self.day, self.fired, self._frozen = "waiting", 1, set(), None
         self.detected = ""
+        self.feature.run_over = False
         self._changed()
 
     def adjust(self, seconds: float) -> None:
@@ -315,7 +317,7 @@ class TimerFeature:
         if self.day >= 2:
             self.state = "done"
             if self.settings["reset_map_after_day_2"]:
-                self.feature.reset_session()
+                self.feature.end_run()
         else:
             self.state = "boss"
         self.detected = ""
@@ -344,23 +346,26 @@ class TimerFeature:
         return [(box(0.68, 0.13, 1.0, 0.22), "message"), (box(0.38, 0.50, 0.62, 0.62), "banner")]
 
     def _read_every(self) -> float:
-        """Seconds between two readings: often around the moments a message is due (and while waiting), less often in between."""
-        if self.state == "running" and min(abs(self.elapsed() - MARK_TIME[m]) for m in ("tide1", "tide2")) > 90:
+        """Seconds between two readings: quickly while waiting for a DAY banner, less often in the middle of a day."""
+        if self.state != "running":
+            return 0.3
+        if min(abs(self.elapsed() - MARK_TIME[m]) for m in ("tide1", "tide2")) > 90:
             return 2.4
         return 1.2
 
     def _read_loop(self) -> None:
         import cv2
-        from pytesseract import pytesseract
 
         while not self._stop.wait(self._read_every()):
             grab = getattr(self.feature, "_grab", None)
             if not self.settings["show"] or not self.settings["auto"] or grab is None or getattr(self.feature, "away", False):
                 continue
-            for box, kind in self._regions():
+            # while no day is running, the DAY banner is what is waited for: read it first
+            for box, kind in sorted(self._regions(), key=lambda region: self.state != "running" and region[1] != "banner"):
                 try:
+                    seen_at = monotonic()
                     gray = cv2.cvtColor(grab(box), cv2.COLOR_BGR2GRAY)
-                    text, found = read_area(gray, kind, self.feature.screen_size[1], lambda image, psm: pytesseract.image_to_string(image, config=f"--psm {psm}", lang="eng", timeout=3))
+                    text, found = read_area(gray, kind, self.feature.screen_size[1], lambda image, psm: read_text(image, "eng", psm))
                 except Exception as error_:
                     if not self._read_failed:
                         self._read_failed = True
@@ -372,15 +377,20 @@ class TimerFeature:
                     diag.log("timer", f"screen text {text.strip()[:90]!r} -> {found}")
                 if found and monotonic() - self._last_seen.get(found, -99) > 60:
                     self._last_seen[found] = monotonic()
-                    self.root.after(0, lambda f=found: self._seen(f))
+                    self.root.after(0, lambda f=found, t=seen_at: self._seen(f, t))
                     break
 
-    def _seen(self, found: str) -> None:
+    def _seen(self, found: str, seen_at: float | None = None) -> None:
+        """`seen_at`: when the picture was taken; the reading took a moment, which the day has already run."""
         if found in ("tide1", "tide2"):
             self.sync(found)
         elif found in ("day1", "day2"):
+            if self.state == "done" and found == "day2":
+                return  # the run is over; only a DAY I can start another
+            if self.state == "boss":
+                found = "day2"  # Day 1 is over, so this banner is Day 2, even when its two strokes were read as one
             if self.state != "running" or self.elapsed() > 60:
-                self.start(1 if found == "day1" else 2, 0.0, "detected")
+                self.start(1 if found == "day1" else 2, monotonic() - seen_at if seen_at else 0.0, "detected")
 
     # -- overlay -----------------------------------------------------------------------------------------------------------------------
     def ensure_overlay(self):

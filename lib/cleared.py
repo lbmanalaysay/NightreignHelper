@@ -11,9 +11,11 @@ from os import path
 import cv2
 import numpy as np
 
+from lib.labels import hidden_label
+
 CATEGORIES = ("major_base", "minor_base", "field_boss", "evergaol")  # not the castle: it is cleared part by part
 GOLD_MIN, GOLD_RING_MAX = 0.18, 0.09  # share of gold pixels at the icon's middle, and in a ring around it (a golden building is no circle)
-RISE_MIN = 0.72  # how like the blue tower it has to be
+RISE_MIN, RISE_BLUE = 0.55, 0.18  # how like the tower it has to be, and how much of it light blue (a tower not cleared has none)
 DRAGON_MIN = 0.45  # how like a field boss icon it has to be
 DRAGON_GOLD_MIN = 0.12  # the dragon already says where to look, so a fainter circle is enough
 DRAGON_REACH = 20  # pixels around the point of a field boss (at 1080p, normal zoom)
@@ -27,8 +29,9 @@ def key(poi: dict) -> str:
 
 
 def can_be_cleared(poi: dict) -> bool:
-    # a plain church has nothing to clear (a Great Church has)
-    return poi.get("category") in CATEGORIES and not poi.get("label", "").split(": ", 1)[-1].startswith("Church")
+    # a plain church has nothing to clear (a Great Church has); a Township stays labeled; what is never drawn needs no reading
+    label = poi.get("label", "")
+    return poi.get("category") in CATEGORIES and not hidden_label(poi) and "Township" not in label and not label.split(": ", 1)[-1].startswith("Church")
 
 
 def _disk(radius: int) -> np.ndarray:
@@ -44,16 +47,11 @@ def _ring(inner: int, outer: int) -> np.ndarray:
     return kernel / kernel.sum()
 
 
-def _blue(picture: np.ndarray) -> np.ndarray:
-    mask = cv2.inRange(cv2.cvtColor(picture, cv2.COLOR_BGR2HSV), (95, 70, 60), (118, 255, 255))
-    return cv2.GaussianBlur(mask, (0, 0), 1.0)
-
-
 class ClearedTracker:
     def __init__(self, resources_path: str, screen_size: tuple[int, int]):
         self.unit = screen_size[1] / 1080
         rise = cv2.imread(path.join(resources_path, "cleared", "rise.png"))
-        self.rise = None if rise is None else _blue(rise)
+        self.rise = None if rise is None else cv2.cvtColor(rise, cv2.COLOR_BGR2GRAY)
         # gray and red dragon, each at a few sizes
         dragons = (cv2.imread(name) for name in sorted(glob(path.join(resources_path, "cleared", "dragon_*.png"))))
         self.dragons = [picture for picture in dragons if picture is not None]
@@ -72,7 +70,6 @@ class ClearedTracker:
         hsv = cv2.cvtColor(cv2.GaussianBlur(panel, (0, 0), 0.7), cv2.COLOR_BGR2HSV)
         gold = (cv2.inRange(hsv, (14, 120, 120), (32, 255, 255)) > 0).astype(np.float32)
         middle, around = cv2.filter2D(gold, -1, _disk(4)), cv2.filter2D(gold, -1, _ring(9, 12))
-        blue = _blue(panel)
         height, width = gold.shape
         found = {}
         for poi in pois:
@@ -85,8 +82,7 @@ class ClearedTracker:
             if "Rise" in poi.get("label", ""):
                 if self.rise is None:
                     continue
-                area = blue[y - 30 : y + 31, x - 20 : x + 21]
-                found[key(poi)] = float(np.nan_to_num(cv2.matchTemplate(area, self.rise, cv2.TM_CCOEFF_NORMED)).max()) >= RISE_MIN
+                found[key(poi)] = self._rise_cleared(panel[y - 30 : y + 31, x - 20 : x + 21])
             elif poi.get("category") == "field_boss":
                 found[key(poi)] = self._dragon_cleared(panel, middle, around, x, y)
             else:
@@ -94,6 +90,14 @@ class ClearedTracker:
                 at = np.unravel_index(window.argmax(), window.shape)
                 found[key(poi)] = bool(window[at] >= GOLD_MIN and around[y - 6 + at[0], x - 6 + at[1]] <= GOLD_RING_MAX)
         return found
+
+    def _rise_cleared(self, area: np.ndarray) -> bool:
+        """The tower of a Sorcerer's Rise near the point, and it is light blue."""
+        match = np.nan_to_num(cv2.matchTemplate(cv2.cvtColor(area, cv2.COLOR_BGR2GRAY), self.rise, cv2.TM_CCOEFF_NORMED))
+        _, value, _, (x, y) = cv2.minMaxLoc(match)
+        height, width = self.rise.shape
+        tower = cv2.cvtColor(area[y : y + height, x : x + width], cv2.COLOR_BGR2HSV)
+        return value >= RISE_MIN and cv2.countNonZero(cv2.inRange(tower, (90, 50, 80), (125, 255, 255))) >= RISE_BLUE * width * height
 
     def _dragon_cleared(self, panel: np.ndarray, middle: np.ndarray, around: np.ndarray, x: int, y: int) -> bool:
         """A dragon icon near the point with the gold circle on it. A grace of its own nearby is not a dragon."""

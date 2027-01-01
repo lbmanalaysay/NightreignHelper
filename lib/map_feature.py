@@ -72,6 +72,7 @@ ACTION_GROUPS = [
 
 
 class MapFeature:
+    run_over = False  # Day 2 is over: nothing is read or labeled until the next run
     in_lobby = False  # the Expeditions or character screen was seen and no expedition has shown up since
     _buildings_first = False  # "Recognize again" reads the buildings before the spawn point
 
@@ -242,6 +243,12 @@ class MapFeature:
         self.auto_info = ""
         self.changed()
 
+    def end_run(self) -> None:
+        """The final ring of Day 2 closed: labels off and nothing more is read until a reset (Expeditions, character screen) or a new Day 1."""
+        diag.log("timer", "Day 2 over: map and armament reading stopped")
+        self.run_over = True
+        self.reset_session()
+
     def lobby_reset(self) -> None:
         """The Expeditions menu is open: everything about the last expedition is forgotten, the timer too."""
         diag.log("lobby", "Expeditions menu: map and timer reset")
@@ -250,6 +257,7 @@ class MapFeature:
         self._was_found = False
         if self.timer.state != "waiting":
             self.timer.stop()
+        self.run_over = False
         self.reset_session()
         self.in_lobby = True
         self.save()
@@ -383,6 +391,7 @@ class MapFeature:
 
     def toggle_overlay(self) -> None:
         self.last_error = ""
+        self.run_over = False
         turning_off = self.settings["overlay_enabled"]
         self._auto_blocked = turning_off  # a manual "off" is respected until the map is closed and opened again
         self.set_option("overlay_enabled", not turning_off)
@@ -452,7 +461,7 @@ class MapFeature:
         lines = []
         if self.last_error:
             lines.append(self.last_error if "hotkeys" in self.last_error else "Something went wrong. Press “Save report for troubleshooting”.")
-        lines.append(self._next_step())
+        lines.append("Day 2 is over: starts again at the next run" if self.run_over else self._next_step())
         return "\n".join(lines)
 
     def _next_step(self) -> str:
@@ -513,6 +522,8 @@ class MapFeature:
 
     def recognition_status(self) -> tuple[str, str]:
         """(text, color) for under the Nightlord icon: what the recognition knows right now."""
+        if self.run_over:
+            return "Run finished", "#aaaaaa"
         found = self.candidates()
         if self.auto_state == "looking":
             return "Recognizing…", "#6ec1ff"
@@ -552,6 +563,7 @@ class MapFeature:
 
     def retry_detect(self) -> None:
         """Starts the recognition again from scratch (also bound to a hotkey): forgets the pattern found so far."""
+        self.run_over = False
         diag.log("user", f"recognize again (was: {self.recognition_status()[0]}, {self.settings['criteria']})")
         self.unpin()
         self.reset_criteria()
@@ -631,7 +643,9 @@ class MapFeature:
         if self._cleared_changed:
             self._cleared_changed = False
             self._apply()
-        if self._auto_pending is not None:
+        if self.run_over:
+            self._auto_pending = None  # a recognition that finished after the end of the run
+        elif self._auto_pending is not None:
             self._apply_auto()
         if self.auto_state != self._shown_state:
             self._shown_state = self.auto_state
@@ -686,7 +700,7 @@ class MapFeature:
 
     def _wanted(self) -> bool:
         s = self.settings
-        return s["map_enabled"] and not self.edit_mode and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
+        return s["map_enabled"] and not self.edit_mode and not self.run_over and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
 
     def _track_loop(self) -> None:
         while not self._stop.is_set():

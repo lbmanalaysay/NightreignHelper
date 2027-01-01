@@ -24,6 +24,7 @@ from lib.debug import DebugWindow
 from lib.constants import *
 from lib.characters import *
 from lib.default_extension import *
+from lib.ocr import read_text
 from lib.misc import *
 import lib.detailed_scaling as detailed_scaling
 
@@ -964,7 +965,7 @@ def get_cropped_area(box_identifier: str) -> ndarray | None:
 def run_ocr(eff_detection_id: str, img_for_ocr: ndarray) -> str:
     DEBUG_WINDOW.begin_ocr(eff_detection_id, img_for_ocr)
     tessdata_lang = TESSERACT_LANGUAGES[selected_language]
-    text = pytesseract.image_to_string(img_for_ocr, config=TESSERACT_CONFIG, lang=tessdata_lang, timeout=TESSERACT_TIMEOUT)
+    text = read_text(img_for_ocr, tessdata_lang, 7, TESSERACT_VARIABLES, TESSERACT_TIMEOUT)
     text = text.strip()
     DEBUG_WINDOW.end_ocr(eff_detection_id, text)
     return text
@@ -1057,6 +1058,12 @@ class DetectionThread(Thread):
         DEBUG_WINDOW.thread_started(self.detection_id)
         while not self.is_stopped():
             if map_feature is not None and map_feature.away and not DEBUG:
+                sleep(0.3)
+                continue
+            # after Day 2 only the character selection screen (a reset point) is still watched
+            if map_feature is not None and map_feature.run_over and self.detection_id != CHARACTER_DETECTION:
+                if self.detection_id != MENU_DETECTION:
+                    update_armament_feedback_labels_general(self.detection_id)
                 sleep(0.3)
                 continue
             t0 = time()

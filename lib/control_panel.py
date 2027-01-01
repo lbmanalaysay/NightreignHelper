@@ -466,7 +466,7 @@ class ControlPanel(QWidget):
         for key, text, hint in (
             ("auto", "Read the game messages", "Starts and corrects the timer from the on-screen messages"),
             ("show_event_window", "Map event window", "A reminder of when a map event may start (not guaranteed)"),
-            ("reset_map_after_day_2", "Clear the map after Day 2", "Resets the pattern and hides the overlay when the final ring closes"),
+            ("reset_map_after_day_2", "Stop after Day 2", "Hides map, armament and timer labels when the final ring closes, until the next run"),
         ):
             toggle = ToggleRow(text, hint)
             toggle.set_value(bool(s[key]))
