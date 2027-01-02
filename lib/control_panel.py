@@ -17,8 +17,8 @@ from lib.updater import Updater, restart
 from lib.ui_widgets import shrinkable, make_frameless, NoScrollFontComboBox, NoScrollSpinBox, ACCENT, STYLE, NoScrollComboBox, Section, SliderRow, ToggleRow, muted
 
 # In the order the player unlocks them: the base map, then the Shifting Earth events by the number of Nightlords that must be beaten (1, 3, 5, 7)
-MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo")
-MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo"}
+MAP_ORDER = ("default", "crater", "mountaintop", "rotted_woods", "noklateo", "great_hollow")
+MAP_NAMES = {"default": "Default", "mountaintop": "Mountaintop", "crater": "Crater", "rotted_woods": "Rotted Woods", "noklateo": "Noklateo", "great_hollow": "Great Hollow"}
 LEVEL_NAMES = {"full": "Full names", "short": "Short", "tiny": "Tiny"}
 PRESET_NAMES = {"low": "Low  (lightest)", "balanced": "Balanced", "full": "Full  (most responsive)"}
 

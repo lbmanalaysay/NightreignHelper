@@ -137,6 +137,8 @@ ICON_MIN_SCORE = 0.30  # average match of the icons of the best pattern
 ICON_FAST_MARGIN = 0.10  # the fast check looks at fewer icons, so the winner must be clearer
 ICON_MARGIN = 0.04  # and how much better it must be than the second best
 ICON_SEARCH = 6  # screen pixels around the expected place (the table of places is only exact to about 8 map pixels)
+# How wide the game draws each kind of building, in pixels of the map images (measured on screenshots of the game)
+ICON_SIZES = {"church": 96, "sorcerers": 98, "township": 96, "ruins": 94, "mainencampment": 104, "greatchurch": 90, "fort": 82, "smith": 80, "marsh": 80}
 
 
 class IconScorer:
@@ -160,7 +162,8 @@ class IconScorer:
             if image is None or image.ndim != 3 or image.shape[2] != 4:
                 self.cache[key] = None
             else:
-                size = max(8, int(round(80 * scale)))
+                family = "church" if name == "church_spawn" else name.split("_")[0]
+                size = max(8, int(round(ICON_SIZES.get(family, 80) * scale)))
                 small = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
                 alpha = (small[..., 3] > 180).astype(np.uint8) * 255
                 self.cache[key] = (small[..., :3], np.repeat(alpha[:, :, None], 3, 2))
@@ -196,7 +199,7 @@ class IconScorer:
             cx, cy = self.poi_icons.slot_to_map(slot)
             sx, sy = placement.to_screen(cx, cy)
             sx, sy = int(sx - origin[0]), int(sy - origin[1])
-            half = int(40 * placement.scale + ICON_SEARCH)
+            half = max(t.shape[0] for t, _ in templates) // 2 + ICON_SEARCH
             if sx - half < 0 or sy - half < 0 or sx + half > width or sy + half > height:
                 continue  # the icon is outside the visible part of the map
             crop = bgr[sy - half : sy + half, sx - half : sx + half]

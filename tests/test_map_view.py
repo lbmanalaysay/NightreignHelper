@@ -49,7 +49,7 @@ def test_load_map_data_handles_missing_and_bad_files(tmp_path):
 def test_bundled_map_data_is_complete():
     maps_path = os.path.join(os.path.dirname(__file__), "..", "resources", "maps")
     maps, seeds = load_map_data(maps_path)
-    assert len(seeds) == 320 and len(maps) == 5
+    assert len(seeds) == 520 and len(maps) == 6
     for map_info in maps:
         assert os.path.isfile(os.path.join(maps_path, map_info["image"]))
     width, height = maps[0]["size"]
@@ -65,9 +65,9 @@ def test_filter_seeds_and_options_narrow_down():
 
     maps_path = os.path.join(os.path.dirname(__file__), "..", "resources", "maps")
     _, seeds = load_map_data(maps_path)
-    assert len(filter_seeds(seeds, {})) == 320 and len(filter_seeds(seeds, {"nightlord": ANY})) == 320
+    assert len(filter_seeds(seeds, {})) == 520 and len(filter_seeds(seeds, {"nightlord": ANY})) == 520
     gladius = filter_seeds(seeds, {"nightlord": "Gladius"})
-    assert len(gladius) == 40 and all(seed_value(s, "nightlord") == "Gladius" for s in gladius)
+    assert len([s for s in gladius if not s.get("dlc")]) == 40 and all(seed_value(s, "nightlord") == "Gladius" for s in gladius)
     # Every choice offered by options_for leads to at least one pattern, and the offered choices shrink as criteria are added.
     criteria = {"nightlord": "Gladius"}
     spawns = options_for(seeds, criteria, "spawn")

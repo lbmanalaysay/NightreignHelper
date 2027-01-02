@@ -21,7 +21,7 @@ REFERENCE_SCALE = 0.5  # the reference maps are matched at half size: the map is
 DEFAULT_PANEL = (1090 / 1920, 165 / 1080, 1835 / 1920, 920 / 1080)
 MIN_INLIERS = 12
 SURE_INLIERS = 40  # with this many matches on the default map the other references need not be tried
-VARIANTS = ["default", "mountaintop", "crater", "rotted_woods", "noklateo"]
+VARIANTS = ["default", "mountaintop", "crater", "rotted_woods", "noklateo", "great_hollow"]
 
 # low: the least work (good for weak PCs), balanced: the default, full: the most responsive.
 PERFORMANCE_PRESETS: dict[str, dict] = {
@@ -155,6 +155,9 @@ class MapTracker:
         decided by the area where each special map differs from the default one.
         """
         now = perf_counter()
+        if placement.variant == "great_hollow":  # its own artwork: nothing to tell apart
+            self.confirmed, self._checked_at = placement.variant, now
+            return placement
         if self.confirmed == placement.variant and now - self._checked_at < 0.5:
             return placement
         if origin is None:

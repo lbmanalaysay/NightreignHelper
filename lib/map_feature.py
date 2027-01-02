@@ -81,6 +81,11 @@ def load_matchups(file_path: str) -> dict:
         return {}
 
 
+def seed_number(seed: dict) -> str:
+    """"017", or "1005-DLC" for a pattern that came with The Forsaken Hollows."""
+    return f"{seed['id']}-DLC" if seed.get("dlc") else str(seed["id"])
+
+
 class MapFeature:
     run_over = False  # Day 2 is over: nothing is read or labeled until the next run
     in_lobby = False  # the Expeditions or character screen was seen and no expedition has shown up since
@@ -224,7 +229,7 @@ class MapFeature:
     def seed_title(self, seed: dict | None) -> str:
         if not seed:
             return ""
-        return f"#{seed['id']}  {nightlord_label(seed.get('nightlord', ''))}  ({seed['map'].replace('_', ' ')})"
+        return f"#{seed_number(seed)}  {nightlord_label(seed.get('nightlord', ''))}  ({seed['map'].replace('_', ' ')})"
 
     def changed(self) -> None:
         self.index = 0 if self.index >= len(self.candidates()) else self.index
@@ -486,7 +491,7 @@ class MapFeature:
         pinned = found[0]["id"] if len(found) == 1 else settings["criteria"].get("seed_id")
         if pinned:
             seed = next((s for s in found if s["id"] == pinned), found[0])
-            text = f"Found: {nightlord_label(seed['nightlord'])} · {seed['map'].replace('_', ' ').title()} map · pattern #{pinned}"
+            text = f"Found: {nightlord_label(seed['nightlord'])} · {seed['map'].replace('_', ' ').title()} map · pattern #{seed_number(seed)}"
             variant, expected = self.detected_variant(), self.display_map()
             if settings["follow_game_map"] and settings["overlay_enabled"] and variant and expected and variant != expected:
                 text += f"\nThe game shows the {variant.replace('_', ' ')} map, so the overlay is hidden."
@@ -539,9 +544,10 @@ class MapFeature:
         if self.auto_state == "looking":
             return "Recognizing…", "#6ec1ff"
         if len(found) == 1:
-            return f"Seed locked · #{found[0]['id']}", "#5be37d"
+            return f"Seed locked · #{seed_number(found[0])}", "#5be37d"
         if self.settings["criteria"].get("seed_id") and found:
-            return f"Seed locked · #{self.settings['criteria']['seed_id']}", "#5be37d"
+            chosen = self.settings["criteria"]["seed_id"]
+            return f"Seed locked · #{seed_number(next((s for s in found if s['id'] == chosen), {'id': chosen}))}", "#5be37d"
         if len(found) > 1 and (self.criteria or self.constraints):
             return f"Narrowed pick · {len(found)} patterns left", "#ffd54a"
         return f"Not recognized · {len(found)} patterns", "#ff8a65"
@@ -1007,7 +1013,7 @@ class MapFeature:
         if result.get("spawn"):
             parts.append(result["spawn"])
         if result.get("seed_id"):
-            parts.append(f"pattern #{result['seed_id']}")
+            parts.append(f"pattern #{seed_number(next((s for s in self.seeds if s['id'] == result['seed_id']), {'id': result['seed_id']}))}")
         self.auto_info = "Recognized: " + " · ".join(parts) if parts else ""
         if self.settings["auto_overlay"] and self.can_show() and not self.settings["overlay_enabled"] and not self._auto_blocked:
             self.settings["overlay_enabled"] = True

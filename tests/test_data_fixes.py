@@ -21,7 +21,8 @@ def test_every_seed_has_two_night_circles_and_no_fake_buildings():
 
 def test_ids_start_at_zero_like_the_official_numbering():
     ids = [s["id"] for s in seeds()]
-    assert ids[0] == "000" and ids[-1] == "319"
+    assert ids[0] == "000" and [s["id"] for s in seeds() if not s.get("dlc")][-1] == "319"
+    assert len(set(ids)) == len(ids) == 520 and sum(bool(s.get("dlc")) for s in seeds()) == 200
 
 
 def test_special_maps_have_their_fixed_bosses():

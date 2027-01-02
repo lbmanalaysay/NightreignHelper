@@ -20,6 +20,8 @@ NIGHTLORD_BOSS: dict[str, str] = {
     "Fulghor": "Darkdrift Knight",
     "Caligo": "Fissure in the Fog",
     "Heolstor": "Night Aspect",
+    "Harmonia": "Balancers",  # The Forsaken Hollows
+    "Straghess": "Dreglord",
 }
 
 
@@ -84,6 +86,19 @@ SHORT: dict[str, str] = {
     "South Mistwood": "S Mistwood", "West Mistwood": "W Mistwood",
     "Caravans": "Caravan", "Caravans and Nobles": "Caravan", "Dogs and Soldiers": "Dogs+Soldiers", "Nobles and Soldiers": "Nobles",
     "Rats and Demi-Humans": "Rats", "Wandering Nobles": "Nobles", "Foot Soldiers": "Soldiers",
+    # The Forsaken Hollows
+    "Battlefield Commander": "Battle Cmdr",
+    "Demi-Human Queen and Swordmaster": "Queen & Sword",
+    "Crucible Knight and Golden Hippopotamus": "Cruc & Hippo",
+    "The Duke's Dear Freja": "Freja",
+    "Grave Warden Duelists": "Duelists",
+    "Black Flame Monks": "Flame Monks",
+    "Ghostflame Dragon & Spiritcaller Snail": "Ghost Dragon+Snail",
+    "Inquisitor & Elder Inquisitor": "Inquisitors",
+    "Chief Purple Fiend & Crucible Knights": "Fiend+Crucibles",
+    "Red Wolf & Ancestor Spirit": "Wolf+Ancestor",
+    "Bloodbane Giant Crows & Chief Bloodfiend": "Crows+Bloodfiend",
+    "Curseblade & Spider Scorpions": "Curse+Scorpions",
 }
 # Even shorter forms of the most common ones. Anything else is shortened by `tiny_word`.
 TINY: dict[str, str] = {
@@ -112,6 +127,18 @@ TINY_BY_NAME = {
     "Battlemages": "Mages", "Depraved Perfumer": "Perfumer", "Erdtree Burial Watchdogs": "Watchdogs", "Sanguine Noble": "Sanguine", "Stoneskin Lords": "Stoneskin",
     "Tree Sentinel": "Sentinel", "Ulcerated Tree Spirit": "Ulcerated", "Valiant Gargoyle": "Gargoyle", "Caravans": "Caravan", "Caravans and Nobles": "Caravan",
     "Church - Rats": "Rats", "Rats": "Rats", "Godskin Duo": "Godskin Duo", "Frenzied Flame Troll ": "Frenzy Troll",
+    "Battlefield Commander": "Commander",
+    "Demi-Human Queen and Swordmaster": "Queen+Sword",
+    "Crucible Knight and Golden Hippopotamus": "Cruc+Hippo",
+    "The Duke's Dear Freja": "Freja",
+    "Grave Warden Duelists": "Duelists",
+    "Black Flame Monks": "Monks",
+    "Ghostflame Dragon & Spiritcaller Snail": "Dragon+Snail",
+    "Inquisitor & Elder Inquisitor": "Inquisitors",
+    "Chief Purple Fiend & Crucible Knights": "Fiend+Cruc",
+    "Red Wolf & Ancestor Spirit": "Wolf+Ancestor",
+    "Bloodbane Giant Crows & Chief Bloodfiend": "Crows+Fiend",
+    "Curseblade & Spider Scorpions": "Curse+Scorp",
 }
 _FILLER = {"of", "the", "and", "with"}
 
@@ -235,7 +262,7 @@ def poi_text(category: str, poi_label: str, level: str = "short", overrides: dic
     return text
 
 
-BUILDING_TYPES = ("Great Church", "Church", "Fort", "Camp", "Ruins", "Township", "Sorcerer's Rise")  # places that have a building icon on the map
+BUILDING_TYPES = ("Smith", "Marsh", "Great Church", "Church", "Fort", "Camp", "Ruins", "Township", "Sorcerer's Rise")  # places that have a building icon on the map
 
 
 def building_type(label: str) -> str:

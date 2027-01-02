@@ -153,7 +153,7 @@ class MapOverlay:
 
     @staticmethod
     def _seed_name(seed: dict) -> str:
-        return f"{seed['id']}  {seed.get('nightlord', '')}  ({seed['map']})"
+        return f"{seed['id']}{'-DLC' if seed.get('dlc') else ''}  {seed.get('nightlord', '')}  ({seed['map']})"
 
     def criteria(self) -> dict[str, str]:
         return {field: var.get() for field, var in self.criteria_vars.items() if var.get() != ANY}

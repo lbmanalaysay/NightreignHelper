@@ -24,6 +24,7 @@ DRAGONS = ("field_boss", "rotted_woods")  # the places drawn as a dragon
 OFF_MIN = 5  # a dot this many pixels (at 1080p) from its dragon icon is written down, to correct the map data later
 NORMAL_SCALE = 0.48  # size of the map on a 1080p screen when it is not zoomed
 ZOOM_LIMIT = 0.15
+NORMAL_SCALES = {"great_hollow": 0.586}  # the same, for maps whose image has another frame
 TO_HIDE, TO_SHOW = 2, 3  # readings in a row before a place is taken off, or put back
 
 
@@ -68,7 +69,7 @@ class ClearedTracker:
 
     def look(self, panel: np.ndarray, origin: tuple[int, int], placement, pois: list[dict]) -> dict[str, bool]:
         """{key: looks cleared} for every point that is inside the map panel right now."""
-        if abs(placement.scale / self.unit / NORMAL_SCALE - 1) > ZOOM_LIMIT:
+        if abs(placement.scale / self.unit / NORMAL_SCALES.get(getattr(placement, "variant", ""), NORMAL_SCALE) - 1) > ZOOM_LIMIT:
             return {}  # zoomed: what was found earlier stays
         if abs(self.unit - 1) > 0.01:
             panel = cv2.resize(panel, None, fx=1 / self.unit, fy=1 / self.unit, interpolation=cv2.INTER_AREA if self.unit > 1 else cv2.INTER_CUBIC)
