@@ -11,7 +11,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from lib import diag
+from lib.cleared import DRAGONS, can_be_cleared
 from lib.labels import CATEGORY_COLORS, poi_text
+from lib.timer_overlay import hide_from_capture
 
 BASE_UNIT_HEIGHT = 1080
 DEFAULT_SCALE = 0.48  # of the map at 1080p, found by matching the game's own map
@@ -69,11 +72,13 @@ def poi_key(poi: dict) -> str:
 
 
 def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: float, options: OverlayOptions, screen_height: int,
-               hidden: frozenset | set = frozenset(), show_hidden: bool = False, rects_out: list | None = None) -> int:
+               hidden: frozenset | set = frozenset(), show_hidden: bool = False, rects_out: list | None = None, icons_clear: bool = False) -> int:
     """
     Draws all dots, then the labels. Every label looks for a free place around its dot (right, left, above, below, the corners, then further
     away with a thin line to its dot), so that labels do not cover each other or other dots; a label is only left out if nothing is free.
     Important places (spawn, bosses) choose first. Returns how many labels were drawn.
+    `icons_clear`: the overlay is part of the screen captures, so nothing may cover an icon that is read for "cleared": a wide ring
+    around it instead of the dot, and no label on it.
     """
     unit = screen_height / BASE_UNIT_HEIGHT
     radius = options.dot_size * unit
@@ -103,6 +108,14 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
             placed.append(QRectF(sx - 3, sy - 3, 6, 6))
             shown.append((poi, sx, sy, color))
             continue
+        if icons_clear and can_be_cleared(poi):
+            keep = (30 if "Rise" in poi.get("label", "") or category in DRAGONS else 15) * unit
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(color, max(1.0, 1.4 * unit)))
+            painter.drawEllipse(QPointF(sx, sy), keep, keep)
+            placed.append(QRectF(sx - keep, sy - keep, 2 * keep, 2 * keep))
+            shown.append((poi, sx, sy, color))
+            continue
         painter.setPen(QPen(QColor(0, 0, 0, 230), max(1.5, 1.8 * unit)))
         painter.setBrush(color)
         painter.drawEllipse(QPointF(sx, sy), radius, radius)
@@ -123,7 +136,10 @@ def paint_pois(painter: QPainter, pois: list[dict], scale: float, x: float, y: f
             if not text:
                 break
             width, height = metrics.horizontalAdvance(text), metrics.height()
-            for lx, ly, step in _label_positions(sx, sy, radius, width, height, gap):
+            reach = radius
+            if icons_clear and can_be_cleared(poi):
+                reach = (30 if "Rise" in poi.get("label", "") or category in DRAGONS else 15) * unit
+            for lx, ly, step in _label_positions(sx, sy, reach, width, height, gap):
                 rect = QRectF(lx, ly, width, height)
                 if not any(rect.intersects(other) for other in placed):
                     chosen = (text, rect, step)
@@ -168,6 +184,8 @@ class MapOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.screen_size = screen_size
         self.options = options or OverlayOptions()
+        self.in_captures = False  # shown in screenshots too (the player's choice)
+        self.unseen = False  # True: out of screen captures, so dots may sit on the icons
         self.pois: list[dict] = []
         self.calibration = default_calibration(*screen_size)
         self.placement: tuple[float, float, float] | None = None  # (scale, x, y) from the tracker; None = use the calibration
@@ -212,6 +230,22 @@ class MapOverlay(QWidget):
         if debug != self.debug:
             self.debug = debug
             self.update()
+
+    def set_in_captures(self, on: bool) -> None:
+        if on != self.in_captures:
+            self.in_captures = on
+            self._update_capture()
+            self.update()
+
+    def _update_capture(self) -> None:
+        unseen = hide_from_capture(self, not self.in_captures)
+        if unseen != self.unseen:
+            self.unseen = unseen
+            diag.log("map", f"overlay hidden from screen captures: {'yes' if unseen else 'no'}")
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._update_capture()  # again every time: changing window flags makes a new window
 
     def set_options(self, options: OverlayOptions) -> None:
         self.options = options
@@ -362,7 +396,7 @@ class MapOverlay(QWidget):
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
         scale, x, y = self.current()
         self.label_rects = []
-        paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1], self.hidden, self.click_mode, self.label_rects)
+        paint_pois(painter, self.pois, scale, x, y, self.options, self.screen_size[1], self.hidden, self.click_mode, self.label_rects, not self.unseen)
         if self.click_mode:
             painter.setOpacity(1.0)
             painter.setFont(QFont(self.options.font_family or "Segoe UI", 12))

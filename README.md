@@ -42,7 +42,7 @@ Settings are kept in `%LOCALAPPDATA%\Nightreign Armament Helper` (the folder nam
 
 - The only internet use is asking GitHub for a newer version when the helper starts, and fetching language data if it is missing.
 - To keep a desktop shortcut working across updates, rename the exe to `NightreignHelper.exe` before making it.
-- Snipping Tool takes focus, which hides the overlays. Use `Win+PrtScn` for screenshots.
+- The overlays are left out of screenshots and recordings, so the helper never reads its own labels. Turn on *Show overlay in screenshots* to include them. Snipping Tool takes focus, which hides the overlays, so use `Win+PrtScn`.
 - Items lying on the ground are hard to read; check them in your inventory.
 - Want your own weapon hints? See [extensions](EXTENSIONS.md).
 

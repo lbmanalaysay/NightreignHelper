@@ -265,7 +265,9 @@ class TimerFeature:
         nxt = self.next_mark(elapsed)
         if nxt:
             key, seconds, name, _short = nxt
-            out["main"], out["label"] = clock(seconds - elapsed), name
+            # counting down to a ring that starts to close: still open; to a ring that has closed: closing
+            ring, state = (key[-1], "Open") if key.startswith("tide") else (key[-1], "Closing")
+            out["main"], out["label"] = clock(seconds - elapsed), f"Day {self.day} - Ring {ring}\n{state}"
         out["clock"] = f"Day time {clock(elapsed)}"
         out["color"] = self.color
         start, end = EVENT_WINDOW.get(self.day, (0, 0))
@@ -419,6 +421,7 @@ class TimerFeature:
                 self.overlay.hide()
             return
         overlay = self.ensure_overlay()
+        overlay.set_in_captures(bool(self.feature.settings.get("show_in_captures", False)))
         overlay.set_view(self.view())
         if not overlay.isVisible():
             overlay.show()

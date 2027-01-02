@@ -4,7 +4,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-BASE_W, BASE_H = 300, 120
+BASE_W, BASE_H = 330, 120
 MIN_SCALE, MAX_SCALE = 0.25, 4.0
 HANDLE = 22  # size of the grab corner (screen pixels) in edit mode
 
@@ -24,6 +24,23 @@ def click_through(widget: QWidget, on: bool) -> None:
             widget.show()
 
 
+def hide_from_capture(widget: QWidget, hide: bool) -> bool:
+    """
+    Keeps a window of ours out of screen captures (it stays on the monitor), so that the helper never reads its own dots and labels.
+    True when it is out of them. Needs Windows 10 2004; older versions would capture a black window instead, so they are left alone.
+    """
+    try:
+        from ctypes import windll
+        from sys import getwindowsversion
+
+        if getwindowsversion().build < 19041:
+            return False
+        done = windll.user32.SetWindowDisplayAffinity(int(widget.winId()), 0x11 if hide else 0)  # 0x11: WDA_EXCLUDEFROMCAPTURE
+        return bool(done) and hide
+    except (ImportError, AttributeError, OSError):
+        return False
+
+
 class TimerOverlay(QWidget):
     def __init__(self, timer):
         super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
@@ -34,6 +51,7 @@ class TimerOverlay(QWidget):
         self.editing = False
         self._drag: QPointF | None = None
         self._resizing = False
+        self.in_captures = bool(timer.feature.settings.get("show_in_captures", False))
         self.setMouseTracking(True)
         self._apply_geometry()
         self.set_editing(False)
@@ -50,11 +68,17 @@ class TimerOverlay(QWidget):
         screen_w, screen_h = self._screen_size()
         x = s["x"] if s["x"] is not None else screen_w - width - 24  # default: bottom right corner
         y = s["y"] if s["y"] is not None else screen_h - height - 24
-        self.move(int(max(0, min(screen_w - 20, x))), int(max(0, min(screen_h - 20, y))))
+        self.move(int(max(0, min(screen_w - width, x))), int(max(0, min(screen_h - 20, y))))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         click_through(self, not self.editing)
+        hide_from_capture(self, not self.in_captures)
+
+    def set_in_captures(self, on: bool) -> None:
+        if on != self.in_captures:
+            self.in_captures = on
+            hide_from_capture(self, not on)
 
     def set_view(self, data: dict) -> None:
         if data != self.data:
@@ -99,15 +123,17 @@ class TimerOverlay(QWidget):
         p.setPen(QColor("#c9d1e0"))
         font.setPixelSize(max(8, int(14 * k)))
         p.setFont(font)
-        p.drawText(QRectF(12 * k, 6 * k, self.width() - 24 * k, 22 * k), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, d["status"])
+        if not d["label"]:  # while a day runs, the day is part of the big text on the right
+            p.drawText(QRectF(12 * k, 6 * k, self.width() - 24 * k, 22 * k), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, d["status"])
         p.setPen(color)
         font.setPixelSize(max(10, int(52 * k)))
         p.setFont(font)
         p.drawText(QRectF(12 * k, 26 * k, 150 * k, 62 * k), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, d["main"])
-        font.setPixelSize(max(8, int(14 * k)))
+        font.setPixelSize(max(9, int(21 * k)))
         p.setFont(font)
         p.setPen(QColor("#e8ecf5"))
-        p.drawText(QRectF(165 * k, 30 * k, 128 * k, 56 * k), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap, d["label"])
+        # two lines of the same size: "Day 1 - Ring 1" and "Open" or "Closing"
+        p.drawText(QRectF(162 * k, 12 * k, 164 * k, 74 * k), Qt.AlignmentFlag.AlignCenter, d["label"])
         font.setBold(False)
         font.setPixelSize(max(8, int(12 * k)))
         p.setFont(font)

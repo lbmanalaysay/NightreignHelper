@@ -88,6 +88,7 @@ def seed_number(seed: dict) -> str:
 
 class MapFeature:
     run_over = False  # Day 2 is over: nothing is read or labeled until the next run
+    final_lord = ""  # the Nightlord of that run: its weaknesses stay on the map screen for the last fight
     in_lobby = False  # the Expeditions or character screen was seen and no expedition has shown up since
     _buildings_first = False  # "Recognize again" reads the buildings before the spawn point
 
@@ -261,7 +262,8 @@ class MapFeature:
 
     def end_run(self) -> None:
         """The final ring of Day 2 closed: labels off and nothing more is read until a reset (Expeditions, character screen) or a new Day 1."""
-        diag.log("timer", "Day 2 over: map and armament reading stopped")
+        diag.log("timer", "Day 2 over: map labels and armament reading stopped")
+        self.final_lord = self.criteria.get("nightlord") or ""
         self.run_over = True
         self.reset_session()
 
@@ -566,9 +568,9 @@ class MapFeature:
         lines += [(line, "#ffffff") for line in self.night_lines()]
         return lines
 
-    def matchup_rows(self) -> list[tuple[str, str, list[str]]]:
+    def matchup_rows(self, lord: str = "") -> list[tuple[str, str, list[str]]]:
         """[(title, color, icon files)] of what the recognized Nightlord is weak to, resists and ignores."""
-        entry = self.matchups.get(self.criteria.get("nightlord") or "", {})
+        entry = self.matchups.get(lord or self.criteria.get("nightlord") or "", {})
         folder = path.join(path.dirname(self.maps_path), "icons", "damage")
         kinds = (("weak", "Weak", "#5be37d"), ("resist", "Resist", "#ffb74d"), ("immune", "Immune", "#ff6e6e"))
         return [(title, color, [path.join(folder, f"{name}.png") for name in entry[kind]]) for kind, title, color in kinds if entry.get(kind)]
@@ -609,6 +611,7 @@ class MapFeature:
         if (not self.settings["overlay_enabled"] or not pois) and self.overlay is None and not self.settings.get("debug_view"):
             return
         overlay = self.ensure_overlay()
+        overlay.set_in_captures(bool(self.settings.get("show_in_captures", False)))
         overlay.set_options(self.options())
         overlay.set_pois(self.remaining(pois))
         overlay.set_hidden(self.hidden_labels.get(self.current_seed_id(), set()))
@@ -675,6 +678,9 @@ class MapFeature:
             self._shown_state = self.auto_state
             for listener in self.listeners:
                 listener()
+        if self.run_over and self.final_lord:
+            self._show_final()
+            return
         if self.overlay is None:
             return
         s = self.settings
@@ -704,6 +710,26 @@ class MapFeature:
         if visible != self.overlay.isVisible():
             self.overlay.show() if visible else self.overlay.hide()
 
+    def _show_final(self) -> None:
+        """After Day 2: only the Nightlord and what it is weak to, whenever the map is open."""
+        s = self.settings
+        placement, seen = self._result
+        fresh = placement is not None and perf_counter() - seen < LOST_AFTER[self.tracker.preset]
+        visible = s["map_enabled"] and s["show_labels"] and not self.away and (fresh or not s["follow_game_map"])
+        if not visible:
+            if self.overlay is not None and self.overlay.isVisible():
+                self.overlay.hide()
+            return
+        overlay = self.ensure_overlay()
+        overlay.set_in_captures(bool(s.get("show_in_captures", False)))
+        if overlay.pois:
+            overlay.set_pois([])
+        overlay.set_night_lines([("Day 2 over", "#aaaaaa"), (nightlord_label(self.final_lord), "#ffffff")])
+        overlay.set_matchups(self.matchup_rows(self.final_lord))
+        overlay.set_debug(None)
+        if not overlay.isVisible():
+            overlay.show()
+
     # ---- tracking thread -----------------------------------------------------------------------------------------------------------
     def start(self, grab: Callable[[tuple[int, int, int, int]], np.ndarray]) -> None:
         """`grab(bbox)` returns a BGR picture of part of the screen."""
@@ -725,7 +751,9 @@ class MapFeature:
 
     def _wanted(self) -> bool:
         s = self.settings
-        return s["map_enabled"] and not self.edit_mode and not self.run_over and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
+        if self.run_over:  # only to know whether the map is open, for the Nightlord's weaknesses
+            return bool(s["map_enabled"] and self.final_lord and s["follow_game_map"])
+        return s["map_enabled"] and not self.edit_mode and (s["follow_game_map"] and s["overlay_enabled"] or self.detect_requested or s["auto_identify"])
 
     def _track_loop(self) -> None:
         while not self._stop.is_set():
@@ -743,8 +771,9 @@ class MapFeature:
                         self._result = (placement, perf_counter())
                     elif perf_counter() - self._result[1] > LOST_AFTER[self.tracker.preset]:
                         self._result = (None, 0.0)
-                self._auto_step(placement, bgr, (x0, y0))
-                if placement is not None and self.settings.get("hide_cleared", True) and perf_counter() - self._cleared_at >= 0.4:
+                if not self.run_over:
+                    self._auto_step(placement, bgr, (x0, y0))
+                if not self.run_over and placement is not None and self.settings.get("hide_cleared", True) and perf_counter() - self._cleared_at >= 0.4:
                     self._cleared_at = perf_counter()
                     if self.cleared.update(bgr, (x0, y0), placement, self.display_pois()):
                         diag.log("map", f"cleared places: {len(self.cleared.keys)}")

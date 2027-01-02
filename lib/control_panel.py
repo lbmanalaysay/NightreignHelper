@@ -363,6 +363,7 @@ class ControlPanel(QWidget):
             ("auto_identify", "Automatic recognition", "Reads the map, Nightlord, spawn point and buildings, and turns the overlay on (hotkey: stop / resume)", section),
             ("show_labels", "Labels", "Names next to the dots", section),
             ("hide_cleared", "Hide cleared places", "Takes a place off once the game's map shows its grace circle (a Rise turns blue)", section),
+            ("show_in_captures", "Show overlay in screenshots", "Turn on to take pictures of a problem. Auto-hide works best with it off.", self.more),
             ("debug_view", "Show detection areas", "Draws what is read: map, timer and menus (for troubleshooting)", self.more),
         ):
             row_widget = ToggleRow(text, hint)

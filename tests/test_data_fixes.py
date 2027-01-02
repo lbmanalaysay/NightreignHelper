@@ -62,6 +62,7 @@ def test_language_names_are_readable():
 def test_evergaol_and_field_boss_places():
     seeds = {s["id"]: s for s in json.load(open(MAPS, encoding="utf-8"))["seeds"]}
     where = {p["label"].split(":")[0]: (p["x"], p["y"], p["category"]) for p in seeds["019"]["pois"] if p["category"] in ("evergaol", "field_boss")}
+    assert where["Mistwood"][:2] == (1213.5, 749.0)
     assert where["Northeast Tunnel Entrance"][:2] == (970.0, 556.0) and where["Mistwood"][2] == "evergaol"
     assert where["Mistwood Spectral Hawk"][:2] == (1043.8, 1198.1) and where["Lake Field Boss"][:2] == (663.8, 1095.0)
 

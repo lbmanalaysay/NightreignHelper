@@ -144,6 +144,7 @@ def default_settings() -> dict:
         "auto_identify": True,
     "debug_view": False,  # draw the detection areas on the overlay
     "hide_cleared": True,  # take off places the game shows as cleared
+    "show_in_captures": False,  # the overlays in screenshots and recordings (the helper then sees them too)
     "lobby_reset": True,  # start fresh (map and timer) when the Expeditions menu opens
     "hide_when_away": True,  # hide the overlays and pause the screen reading while another program is in front
     "map_enabled": True,  # the "Map" checkbox next to Overlay detection
